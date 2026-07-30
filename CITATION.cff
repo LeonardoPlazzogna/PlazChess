@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: "If you refer to this work, please cite the thesis below."
+title: PlazChess
+abstract: >-
+  A self-play chess engine in the AlphaZero/LeelaChessZero style: a C++20 MCTS
+  search engine with bitboard move generation and LibTorch inference, paired
+  with a PyTorch residual policy-value network, orchestrated in a repeated
+  EXPLORE -> TRAIN -> ARENA cycle. Implementation studied in a Bachelor's
+  thesis on end-to-end deep reinforcement learning for chess and Italian
+  draughts.
+type: software
+authors:
+  - given-names: Leonardo
+    family-names: Plazzogna
+    orcid: "https://orcid.org/0009-0001-6121-6978"
+    affiliation: "Politecnico di Milano"
+repository-code: "https://github.com/LeonardoPlazzogna/PlazChess"
+license: MIT
+date-released: "2026-07-30"
+keywords:
+  - chess
+  - chess engine
+  - monte carlo tree search
+  - alphazero
+  - self-play
+  - reinforcement learning
+  - pytorch
+
+preferred-citation:
+  type: thesis
+  title: "The Algorithmic Emergence of Strategic Reasoning: An End-to-End Deep Reinforcement Learning Approach to Chess and Italian Draughts"
+  authors:
+    - given-names: Leonardo
+      family-names: Plazzogna
+      orcid: "https://orcid.org/0009-0001-6121-6978"
+  thesis-type: "Bachelor's thesis"
+  institution:
+    name: "Politecnico di Milano"
+    country: IT
+  department: "Mathematical Engineering - Ingegneria Matematica"
+  year: 2026

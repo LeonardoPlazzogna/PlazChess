@@ -1,0 +1,45 @@
+name: selfchecks
+
+# Builds the engine without LibTorch/Syzygy — the configuration that needs no
+# GPU and no external tables — and runs the correctness checks documented in
+# the README's "Validation" section. Each tool exits non-zero on failure.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: cmake --version && g++ --version
+
+      - name: Configure (WITH_LIBTORCH=OFF, WITH_SYZYGY=OFF)
+        run: cmake -B engine_cpp/build -S engine_cpp -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build engine_cpp/build -j"$(nproc)"
+
+      - name: perft — move generation vs reference counts
+        run: ./engine_cpp/build/perft 4
+
+      - name: MCTS — determinism, legality, Q/entropy invariants
+        run: ./engine_cpp/build/mcts_selfcheck
+
+      - name: InferenceEngine — lock-free queue under multithreaded stress
+        run: ./engine_cpp/build/inference_engine_selfcheck
+
+      - name: Self-play — full game loop and .npz writing
+        run: ./engine_cpp/build/selfplay_selfcheck
+
+      - name: Syzygy — table-independent probe logic
+        run: ./engine_cpp/build/syzygy_selfcheck
+
+      - name: Regression — stale MCTS tree reused across games
+        run: ./engine_cpp/build/tree_reset_regression

@@ -1,0 +1,8 @@
+# PyTorch must be installed with the CUDA tag matching the machine (here:
+# cu130, see SOFTWARE.md §3-4). If your GPU/driver needs a different tag,
+# replace the URL below with the one shown at
+# https://pytorch.org/get-started/locally/.
+--extra-index-url https://download.pytorch.org/whl/cu130
+
+torch==2.9.1
+numpy
