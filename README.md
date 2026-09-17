@@ -72,11 +72,19 @@ point built so far serves the training loop instead.
 The same self-play/MCTS/policy-value methodology this engine implements was
 trained to completion on a structurally different game — Italian draughts,
 in [PlazDraughts](https://github.com/LeonardoPlazzogna/PlazDraughts) —
-where it ran for real, was measured against fixed-strength baselines every
-few cycles, and showed clear improvement over time. That project is the
-empirical evidence that the approach implemented here works; this
-repository is the harder, GPU-bound instance of the same idea, built and
-ready to run once that hardware is available.
+where it ran for real and was measured against fixed-depth alpha-beta
+opponents, against its own frozen generations and against an external engine.
+The network did learn from self-play alone: within 40–60 cycles it won almost
+every game against alpha-beta up to depth 8, and a 200-cycle run beat a
+100-cycle one by +67 Elo [+18, +119]. The gains also flattened early — against
+its own past generations, progress stayed detectable only up to about cycle
+40–50 of the 100-cycle run — and against a deliberately weakened Kingsrow
+Italian it never won a game in either run: 27 draws in 50 for the 100-cycle
+champion, 30 for the 200-cycle one, losses for the rest. That project is the
+empirical evidence that the approach implemented here learns, together with a
+measured record of where it stops; this repository is the harder, GPU-bound
+instance of the same idea, built and ready to run once that hardware is
+available.
 
 The accompanying Bachelor's thesis — *The Algorithmic Emergence of Strategic
 Reasoning: An End-to-End Deep Reinforcement Learning Approach to Chess and
