@@ -9,9 +9,8 @@ uint64_t Z_EP[65];
 uint64_t Z_SIDE;
 
 namespace {
-// Same xorshift64 as the C prototype (deterministic, fixed seed: the Zobrist
-// keys only need to be well-distributed, not "random" run-to-run — same
-// choice as the original engine).
+// xorshift64 from a fixed seed: the Zobrist keys only need to be
+// well-distributed, not different from run to run.
 uint64_t xorshift64(uint64_t* state) {
     uint64_t x = *state;
     x ^= x << 13;

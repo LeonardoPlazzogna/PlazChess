@@ -1,7 +1,4 @@
-// C++ equivalents of the Python prototype's benchmarks — used to compare
-// the new engine against the baselines already measured with that script,
-// and to quantify the real gain from the rewrite once the LibTorch build
-// is available.
+// Benchmarks of the engine's parts and of whole self-play.
 //
 // Usage:
 //   bench encode   - encoder throughput: encode_current_only (18 planes) vs
@@ -16,6 +13,7 @@
 //                    (games/hour + estimate for 1M games + bottleneck).
 //                    Options: --backend heuristic|material|libtorch
 //                             --n-games N --n-threads N
+//                             --max-batch N --flush-us N
 //                             --weights-jit <path> --device cuda --fp16 true
 //                    NOT included in 'all' (takes longer).
 //   bench all      - encode+mcts+engine (+gpu if WITH_LIBTORCH)
@@ -155,9 +153,7 @@ void bench_mcts() {
 // ---------------------------------------------------------------------------
 // bench engine — InferenceEngine round-trip with FakeBackend at various
 // parallelism levels. Measures the ceiling of queue/threading overhead
-// (without real GPU cost) — conceptually equivalent to the prototype's
-// bench_ipc + bench_server, but for the threaded architecture instead of
-// its multiprocess one.
+// (without real GPU cost).
 // ---------------------------------------------------------------------------
 void bench_engine() {
     hr("3. INFERENCE ENGINE ROUND-TRIP  (FakeBackend, no real GPU)");
@@ -235,7 +231,8 @@ void bench_gpu(const std::string& weights_jit, const std::string& device, bool f
 // heuristic/material (CPU, everywhere) or libtorch (real GPU, WITH_LIBTORCH + weights).
 // ---------------------------------------------------------------------------
 void bench_selfplay(const std::string& backend, const std::string& weights_jit,
-                    const std::string& device, bool fp16, int n_games, int n_threads) {
+                    const std::string& device, bool fp16, int n_games, int n_threads,
+                    int max_batch, int flush_us) {
     hr("5. SELF-PLAY END-TO-END  (games/hour, backend='" + backend + "')");
     if (n_threads < 1) n_threads = 1;
 
@@ -244,12 +241,13 @@ void bench_selfplay(const std::string& backend, const std::string& weights_jit,
     if (backend == "libtorch") {
         if (weights_jit.empty()) { std::printf("  [error] backend libtorch requires --weights-jit\n"); return; }
         engine = std::make_unique<InferenceEngine>(
-            std::make_unique<LibTorchBackend>(weights_jit, device, fp16), /*max_batch=*/8192, /*flush_us=*/1000);
+            std::make_unique<LibTorchBackend>(weights_jit, device, fp16), max_batch, flush_us);
         engine->start();
+        std::printf("  max batch = %d, flush = %d us\n", max_batch, flush_us);
     }
 #else
     if (backend == "libtorch") { std::printf("  [skip] backend libtorch requires a build with -DWITH_LIBTORCH=ON.\n"); return; }
-    (void)weights_jit; (void)device; (void)fp16;
+    (void)weights_jit; (void)device; (void)fp16; (void)max_batch; (void)flush_us;
 #endif
 
     // Search parameters identical to a production EXPLORE phase (see
@@ -329,7 +327,10 @@ int main(int argc, char** argv) {
     std::string weights_jit, device = "cuda", backend = "heuristic";
     bool fp16 = true;
     int n_games = 40, n_threads = static_cast<int>(std::thread::hardware_concurrency());
+    int max_batch = 8192, flush_us = 1000;  // selfplay_engine's defaults
     for (size_t i = 1; i + 1 < args.size(); i++) {
+        if (args[i] == "--max-batch") max_batch = std::atoi(args[i + 1].c_str());
+        if (args[i] == "--flush-us") flush_us = std::atoi(args[i + 1].c_str());
         if (args[i] == "--weights-jit") weights_jit = args[i + 1];
         if (args[i] == "--device") device = args[i + 1];
         if (args[i] == "--fp16") fp16 = (args[i + 1] == "true");
@@ -347,7 +348,8 @@ int main(int argc, char** argv) {
     if (target == "gpu") std::printf("\n[skip] 'gpu' requires a build with -DWITH_LIBTORCH=ON.\n");
 #endif
     // 'selfplay' is NOT in 'all' (it takes longer): must be requested explicitly.
-    if (target == "selfplay") bench_selfplay(backend, weights_jit, device, fp16, n_games, n_threads);
+    if (target == "selfplay")
+        bench_selfplay(backend, weights_jit, device, fp16, n_games, n_threads, max_batch, flush_us);
 
     std::printf("\n%s\n  Done.\n", std::string(62, '-').c_str());
     return 0;

@@ -3,10 +3,8 @@
 #include <bit>     // std::countr_zero (C++20) - replaces __builtin_ctzll/_BitScanForward64
 #include "board.hpp"
 
-// Direct port of the C prototype's bit-manipulation helpers.
-// std::countr_zero is portable (MSVC/gcc/clang, C++20) and compiles down to
-// a single hardware intrinsic equivalent to __builtin_ctzll/_BitScanForward64
-// used in the original — no expected performance difference.
+// Bit-manipulation helpers. std::countr_zero is portable (MSVC/gcc/clang,
+// C++20) and compiles down to a single hardware instruction.
 
 inline int pop_lsb(Bitboard* b) {
     if (*b == 0) return -1;

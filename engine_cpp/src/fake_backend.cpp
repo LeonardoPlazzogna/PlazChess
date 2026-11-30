@@ -1,4 +1,5 @@
 #include "fake_backend.hpp"
+#include <algorithm>
 #include <cmath>
 #include <thread>
 #include "feature_config.hpp"
@@ -26,4 +27,13 @@ void FakeBackend::forward(const float* features, int n, float* out_from_logits,
 
         out_values[b] = std::tanh(material / 10.0f);
     }
+}
+
+bool FakeBackend::forward_with_promo(const float* features, int n, float* out_from_logits,
+                                     float* out_delta_logits, float* out_values, float* out_promo_logits) {
+    forward(features, n, out_from_logits, out_delta_logits, out_values);
+    if (promo_logits_.size() != static_cast<size_t>(PROMO_HEAD_SIZE)) return false;
+    for (int b = 0; b < n; b++)
+        std::copy(promo_logits_.begin(), promo_logits_.end(), out_promo_logits + static_cast<size_t>(b) * PROMO_HEAD_SIZE);
+    return true;
 }

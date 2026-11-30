@@ -7,6 +7,7 @@
 #include <torch/script.h>
 #include <torch/torch.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -14,6 +15,8 @@ struct LibTorchBackend::Impl {
     torch::jit::script::Module module;
     torch::Device device;
     torch::ScalarType dtype;
+    // NHWC layout for the conv weights and the input batch (see below).
+    bool channels_last = false;
 
     Impl(const std::string& path, const std::string& device_str, bool fp16)
         : device(device_str), dtype(fp16 ? torch::kFloat16 : torch::kFloat32) {
@@ -27,11 +30,24 @@ struct LibTorchBackend::Impl {
         module.to(device);
         // Also converts the WEIGHTS to fp16 (not just the input tensor in
         // forward()) — otherwise an fp16 input would still be multiplied
-        // against fp32 weights, which isn't true fp16 inference (same choice
-        // as the prototype: net.half() converts the whole module, not just
-        // the input).
+        // against fp32 weights, which isn't true fp16 inference.
         module.to(dtype);
         module.eval();
+
+        // CHANNELS-LAST on CUDA: the conv weights are stored NHWC here, before
+        // freeze() bakes them into the graph, and forward() hands the input
+        // over in the same layout. The tensor cores' convolution kernels are
+        // NHWC-native, so this skips the layout conversions cuDNN otherwise
+        // performs around every conv. Same operations, only the summation
+        // order inside the kernels changes, i.e. fp16 rounding-level
+        // differences. PLAZ_CHANNELS_LAST=0 turns it off.
+        const char* cl_env = std::getenv("PLAZ_CHANNELS_LAST");
+        channels_last = device.is_cuda() && !(cl_env && std::string(cl_env) == "0");
+        if (channels_last) {
+            torch::NoGradGuard no_grad;
+            for (auto p : module.parameters())
+                if (p.dim() == 4) p.set_data(p.contiguous(at::MemoryFormat::ChannelsLast));
+        }
 
         // Inference optimization:
         //   freeze()                -> inlines the weights as constants and
@@ -43,18 +59,13 @@ struct LibTorchBackend::Impl {
         // new Module (they don't modify in-place).
         //
         // Defensive try/catch: if a pass doesn't support some graph
-        // operation, it falls back to the NON-optimized module (identical
-        // behavior to before) instead of making startup fail — this avoids
-        // turning an optimization into a hard startup failure on the
-        // training machine.
+        // operation, it falls back to the NON-optimized module instead of
+        // making startup fail. The conv-BN fusion can shift values slightly,
+        // within fp16 tolerance (tools/parity_check_libtorch).
         //
-        // TO VALIDATE on the training machine with the parity check
-        // (tools/parity_check_libtorch): the conv-BN fusion can shift values
-        // slightly, expected to be within fp16 tolerance.
-        //
-        // Guarded by WITH_INFER_OPT (defined by CMake, ON by default): with
-        // -DWITH_INFER_OPT=OFF it compiles WITHOUT optimization, for the
-        // before/after NPS comparison (see run_validation.sh).
+        // Guarded by WITH_INFER_OPT (defined by CMake, ON by default):
+        // -DWITH_INFER_OPT=OFF compiles WITHOUT optimization, for the NPS
+        // comparison of run_validation.sh.
 #ifdef WITH_INFER_OPT
         try {
             module = torch::jit::freeze(module);
@@ -75,16 +86,22 @@ LibTorchBackend::~LibTorchBackend() = default;
 
 void LibTorchBackend::forward(const float* features, int n, float* out_from_logits,
                                float* out_delta_logits, float* out_values) {
+    forward_with_promo(features, n, out_from_logits, out_delta_logits, out_values, nullptr);
+}
+
+bool LibTorchBackend::forward_with_promo(const float* features, int n, float* out_from_logits,
+                                         float* out_delta_logits, float* out_values, float* out_promo_logits) {
     torch::NoGradGuard no_grad;
 
     // features is [n, feature::INPUT_PLANES, 8, 8] contiguous float32, so the
-    // traced model must have been built with the same in_planes. clone() because
-    // torch::from_blob doesn't own the memory — the caller's buffer is a
-    // vector local to InferenceEngine::run_loop's loop, it must not stay
-    // alive beyond this call.
+    // traced model must have been built with the same in_planes. from_blob
+    // doesn't own the memory, which is fine: the caller's buffer stays alive
+    // for the whole call, and the blocking .to() has finished reading it
+    // before returning.
     auto options_cpu = torch::TensorOptions().dtype(torch::kFloat32);
-    torch::Tensor x_cpu = torch::from_blob(const_cast<float*>(features), {n, feature::INPUT_PLANES, 8, 8}, options_cpu).clone();
+    torch::Tensor x_cpu = torch::from_blob(const_cast<float*>(features), {n, feature::INPUT_PLANES, 8, 8}, options_cpu);
     torch::Tensor x = x_cpu.to(impl_->device, impl_->dtype);
+    if (impl_->channels_last) x = x.contiguous(at::MemoryFormat::ChannelsLast);  // see Impl
 
     std::vector<torch::jit::IValue> inputs;
     inputs.push_back(x);
@@ -93,14 +110,15 @@ void LibTorchBackend::forward(const float* features, int n, float* out_from_logi
     auto tup = output.toTuple();
 
     // Same contract as model.py::PolicyValueNetFactored.forward():
-    // (from_logits [B,64], delta_logits [B,64,64], value [B,1]).
-    torch::Tensor from_logits = tup->elements()[0].toTensor().to(torch::kFloat32).to(torch::kCPU).contiguous();
-    torch::Tensor delta_logits = tup->elements()[1].toTensor().to(torch::kFloat32).to(torch::kCPU).contiguous();
-    torch::Tensor value = tup->elements()[2].toTensor().to(torch::kFloat32).to(torch::kCPU).contiguous();
-
-    std::memcpy(out_from_logits, from_logits.data_ptr<float>(), static_cast<size_t>(n) * 64 * sizeof(float));
-    std::memcpy(out_delta_logits, delta_logits.data_ptr<float>(), static_cast<size_t>(n) * 64 * 64 * sizeof(float));
-
-    const float* vptr = value.data_ptr<float>();  // [n,1] -> flattened to [n]
-    for (int i = 0; i < n; i++) out_values[i] = vptr[i];
+    // (from_logits [B,64], delta_logits [B,64,64], value [B,1]). Each output
+    // is copied straight into the caller's float32 buffer: copy_ converts the
+    // dtype and moves it to the CPU in one blocking step.
+    torch::from_blob(out_from_logits, {n, 64}, options_cpu).copy_(tup->elements()[0].toTensor());
+    torch::from_blob(out_delta_logits, {n, 64, 64}, options_cpu).copy_(tup->elements()[1].toTensor());
+    torch::from_blob(out_values, {n}, options_cpu).copy_(tup->elements()[2].toTensor().reshape({n}));
+    // (..., promo_logits [B,8,3,4]) for a network with the promotion head.
+    if (tup->elements().size() < 4 || out_promo_logits == nullptr) return false;
+    torch::from_blob(out_promo_logits, {n, PROMO_HEAD_SIZE}, options_cpu)
+        .copy_(tup->elements()[3].toTensor().reshape({n, PROMO_HEAD_SIZE}));
+    return true;
 }

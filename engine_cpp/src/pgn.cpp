@@ -10,11 +10,11 @@ TerminationResult map_termination_and_result(game_rules::Termination term, int w
     using T = game_rules::Termination;
     std::string term_str = game_rules::termination_name(term);
 
-    if (term == T::Checkmate || term == T::Resign) {
+    // A game adjudicated by the tablebases gets the result of the probe.
+    if (term == T::Checkmate || term == T::Resign || (term == T::Tablebase && winner != 0)) {
         return {term_str, (winner == 1) ? "1-0" : "0-1"};
     }
     // stalemate/threefold repetition/50-move/quickdraw/anything else -> draw
-    // (same "fallback to draw" logic as the prototype's version).
     return {term_str, "1/2-1/2"};
 }
 

@@ -1,18 +1,10 @@
-# Automatically normalize line endings of text files, so a checkout on
-# Linux and one on Windows no longer diverge (this was the historical issue
-# with the two separate copies of the repo).
+# Line endings of text files normalized in the repository.
 * text=auto
 
-# Shell scripts: must stay LF even on a Windows checkout, otherwise the
-# shebang/bash scripts may not be executable (e.g. Git Bash/WSL).
+# Shell scripts: LF on every checkout.
 *.sh text eol=lf
 
-# PowerShell scripts: native CRLF, consistent with Windows usage.
-*.ps1 text eol=crlf
-
-# Vendored third-party sources: excluded from GitHub's language statistics,
-# which would otherwise attribute them to this project (GitHub auto-detects
-# vendor/ and node_modules/, but not third_party/).
+# Vendored third-party sources: out of GitHub's language statistics.
 engine_cpp/third_party/** linguist-vendored
 
 # Binaries: no normalization.

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <array>
 #include "feature_config.hpp"
+#include "move.hpp"
 
 // Canonicalization of the "board + moves consistent" perspective.
 //
@@ -13,9 +14,9 @@
 // color swap. COLUMNS stay unchanged (a 180° rotation would break castling
 // semantics). Row convention: r=0 = rank 1 (White's back rank), r=7 = rank 8.
 //
-// The turn-plane (12 of the current block) stays the REAL side to move
-// (scope choice: the value path isn't touched). Canonicalization concerns
-// the spatial geometry (board + history) and the moves (policy).
+// The turn-plane (12 of the current block) stays the REAL side to move.
+// Canonicalization concerns the spatial geometry (board + history) and the
+// moves (policy).
 namespace canonical {
 
 // Vertical flip of a square (index 0..63 = r*8+c) -> r becomes 7-r.
@@ -25,11 +26,12 @@ inline int flip_square(int sq) {
 }
 
 // Converts a factored move index (from*64+to, ABSOLUTE coordinates) into the
-// canonical frame. If flip==false it's the identity. Involution.
+// canonical frame. If flip==false it's the identity. Involution. The piece of
+// an underpromotion (bits 12-13, see move.hpp) is kept as it is.
 inline uint16_t canon_move_index(uint16_t abs_idx, bool flip) {
     if (!flip) return abs_idx;
-    int f = abs_idx / 64, t = abs_idx % 64;
-    return static_cast<uint16_t>(flip_square(f) * 64 + flip_square(t));
+    int sq = abs_idx & MOVE_SQUARES_MASK, f = sq / 64, t = sq % 64;
+    return static_cast<uint16_t>((abs_idx & ~MOVE_SQUARES_MASK) | (flip_square(f) * 64 + flip_square(t)));
 }
 
 // Canonicalizes IN-PLACE a block of 12 piece-planes (base -> plane 0 of the

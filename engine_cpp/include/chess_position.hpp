@@ -1,24 +1,29 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "board.hpp"
 #include "move.hpp"
 #include "movegen.hpp"
 
-// Port of the C prototype's ChessEnv, without PyObject_HEAD. Corresponds to
-// the pure engine: reset/push/pop/legal_moves/in_check/board. Game logic
-// (repetition count, step()/termination, resign, quickdraw) is a layer
-// above (game_rules.hpp), mirroring the separation the prototype had
-// between its C engine and its Python game wrapper.
+// The position and how moves change it: reset/push/pop/legal_moves/
+// in_check/board. Game logic (repetition count, step()/termination, resign,
+// quickdraw) is a layer above (game_rules.hpp).
 class ChessPosition {
 public:
     ChessPosition() { reset(); }
 
     void reset();
 
-    // Applies the move (fr,fc,tr,tc) — MUST be legal, no check here, same
-    // responsibility as apply_move()'s caller in the C prototype.
+    // A position from FEN (placement and side; castling, en passant and the
+    // clocks optional): false, with the reason in *err, when it does not
+    // parse. The history starts there. fen() writes the position back.
+    bool set_fen(const std::string& fen, std::string* err = nullptr);
+    std::string fen() const;
+
+    // Applies the move (fr,fc,tr,tc) — MUST be legal, no check here: legality
+    // is the caller's responsibility.
     void push(const Move& m);
     void pop();
 
@@ -29,7 +34,7 @@ public:
         return movegen::in_check(current_, side);
     }
 
-    // +1 = White, -1 = Black (same convention as ChessEnv_get_curr).
+    // +1 = White, -1 = Black.
     int current_player() const { return current_.side_to_move == 0 ? 1 : -1; }
 
     uint64_t zkey() const { return current_.zkey; }
@@ -37,12 +42,9 @@ public:
     int castling_bits() const { return current_.castling; }
     int ep_square_idx() const { return current_.ep_square; }  // -1 if absent
 
-    // done = 50-move rule reached OR no legal moves.
-    // NOTE: this is just the C prototype's boolean flag (ChessEnv_get_done);
-    // determining the RESULT (checkmate/stalemate/50-move, with the correct
-    // priority order) is game_rules.hpp's responsibility, not this class's —
-    // the same separation of responsibilities the prototype had between its
-    // C engine and its Python step().
+    // done = 50-move rule reached OR no legal moves. Only a flag: the RESULT
+    // (checkmate/stalemate/50-move, with the correct priority order) is
+    // game_rules.hpp's responsibility, not this class's.
     bool done() const { return current_.halfmove_clock >= 100 || !movegen::has_legal_moves(current_); }
 
     // board[r][c]: same piece encoding as get_piece_at (positive=White).
@@ -72,8 +74,7 @@ public:
 private:
     BoardState current_;
     // Vector, not a fixed-size array: history_ptr_ is limited only by
-    // available memory, not by an arbitrary constant (bug fixed during the
-    // rewrite — see the comment on push() in chess_position.cpp).
+    // available memory (see push() in chess_position.cpp).
     // history_.size() can exceed history_ptr_ after a pop(): the slots
     // beyond history_ptr_ stay allocated and get reused by the next push()
     // instead of being resized, so the repeated push/pop cycles typical of

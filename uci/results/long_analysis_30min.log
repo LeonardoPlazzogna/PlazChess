@@ -1,0 +1,35 @@
+before the search: working set 129 MB
+  1 min:    4896 simulations, working set    131 MB, private    309 MB, 49 lines so far, best line e4g3 e7d8
+  2 min:    9536 simulations, working set    117 MB, private    312 MB, 98 lines so far, best line e4g3 e7d8
+  3 min:   13440 simulations, working set    113 MB, private    314 MB, 145 lines so far, best line e4g3 e7d8
+  4 min:   17568 simulations, working set    121 MB, private    316 MB, 192 lines so far, best line e4g3 e7d8
+  5 min:   22496 simulations, working set    124 MB, private    319 MB, 240 lines so far, best line e4g3 e7d8
+  6 min:   28832 simulations, working set    131 MB, private    323 MB, 290 lines so far, best line e4g3 e7d8
+  7 min:   35776 simulations, working set    134 MB, private    326 MB, 343 lines so far, best line e4g3 e7d8
+  8 min:   43456 simulations, working set    130 MB, private    330 MB, 395 lines so far, best line e4g3 e7d8
+  9 min:   50400 simulations, working set    133 MB, private    334 MB, 446 lines so far, best line e4g3 e7d8
+ 10 min:   57792 simulations, working set    137 MB, private    337 MB, 500 lines so far, best line e4g3 e7d8
+ 11 min:   64992 simulations, working set    142 MB, private    341 MB, 552 lines so far, best line e4g3 e7d8
+ 12 min:   72640 simulations, working set    146 MB, private    344 MB, 605 lines so far, best line e4g3 e7d8
+ 13 min:   80224 simulations, working set    149 MB, private    347 MB, 659 lines so far, best line e4g3 e7d8
+ 14 min:   87488 simulations, working set    151 MB, private    351 MB, 712 lines so far, best line e4g3 e7d8
+ 15 min:   94944 simulations, working set    153 MB, private    353 MB, 764 lines so far, best line e4g3 e7d8
+ 16 min:  102688 simulations, working set    157 MB, private    357 MB, 817 lines so far, best line e4g3 e7d8
+ 17 min:  110048 simulations, working set    160 MB, private    360 MB, 869 lines so far, best line e4g3 e7d8
+ 18 min:  117600 simulations, working set    161 MB, private    363 MB, 923 lines so far, best line e4g3 e7d8
+ 19 min:  125280 simulations, working set    162 MB, private    366 MB, 976 lines so far, best line e4g3 e7d8
+ 20 min:  133248 simulations, working set    153 MB, private    369 MB, 1028 lines so far, best line e4g3 e7d8
+ 21 min:  139392 simulations, working set    131 MB, private    373 MB, 1080 lines so far, best line e4g3 e7d8
+ 22 min:  143584 simulations, working set    147 MB, private    374 MB, 1129 lines so far, best line e4g3 e7d8
+ 23 min:  147360 simulations, working set    153 MB, private    375 MB, 1176 lines so far, best line e4g3 e7d8
+ 24 min:  151808 simulations, working set    157 MB, private    377 MB, 1225 lines so far, best line e4g3 e7d8
+ 25 min:  155968 simulations, working set    137 MB, private    379 MB, 1272 lines so far, best line e4g3 e7d8
+ 26 min:  160736 simulations, working set    149 MB, private    381 MB, 1321 lines so far, best line e4g3 e7d8
+ 27 min:  165824 simulations, working set    158 MB, private    384 MB, 1372 lines so far, best line e4g3 e7d8
+ 28 min:  170240 simulations, working set    163 MB, private    386 MB, 1420 lines so far, best line e4g3 e7d8
+ 29 min:  174592 simulations, working set    164 MB, private    388 MB, 1467 lines so far, best line e4g3 e7d8
+ 30 min:  179520 simulations, working set    161 MB, private    390 MB, 1517 lines so far, best line e4g3 e7d8
+stop: bestmove e4g3 after 0.20 s
+isready answered in 0.20 s from stop
+an ordinary search afterwards: bestmove e7e5
+exit 0

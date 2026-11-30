@@ -8,8 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Same optimization flags the Python prototype built its C extension with,
-# so as not to introduce a performance regression in the port.
+# Optimization flags.
 if(MSVC)
     add_compile_options(/O2 /fp:fast /GL /DNDEBUG /arch:AVX2)
     add_link_options(/LTCG)
@@ -38,12 +37,6 @@ target_include_directories(chess_core PUBLIC include)
 # "dataset_io" library: writes .npz (X/Z/PF/PD) compatible with
 # train.py::ChessDataset — no dependency on numpy/Python, no dependency on
 # the chess engine.
-#
-# NOTE: under MSYS2/MinGW UCRT64 (g++ 15.2.0) a conflict between the
-# /ucrt64 and /mingw64 runtime DLLs silently breaks (exit 127) any binary
-# using std::filesystem unless it is built with -static. This affects that
-# toolchain only — it is not a code issue and does not occur with MSVC or
-# on Linux.
 # ---------------------------------------------------------------------------
 add_library(dataset_io STATIC
     src/crc32.cpp
@@ -81,6 +74,10 @@ target_link_libraries(mcts_core PUBLIC chess_core)
 add_executable(mcts_selfcheck tools/mcts_selfcheck.cpp)
 target_link_libraries(mcts_selfcheck PRIVATE mcts_core)
 
+# Direction of the search: the side to move must prefer its own good moves.
+add_executable(search_sign_check tools/search_sign_check.cpp)
+target_link_libraries(search_sign_check PRIVATE mcts_core)
+
 # ---------------------------------------------------------------------------
 # "inference_core" library: InferenceEngine (dedicated thread + moodycamel
 # lock-free queue), InferenceEngineEvaluator (bridge to IEvaluator/
@@ -103,8 +100,7 @@ target_link_libraries(inference_engine_selfcheck PRIVATE inference_core)
 
 # ---------------------------------------------------------------------------
 # LibTorch production backend — OFF by default because it requires LibTorch
-# to be installed. On the training machine (CUDA 13.0 / PyTorch 2.9.1,
-# which it was written for):
+# to be installed. On the training machine (CUDA 13.0 / PyTorch 2.9.1):
 #
 #   cmake -B build -DWITH_LIBTORCH=ON \
 #         -DCMAKE_PREFIX_PATH=/path/to/libtorch \
@@ -120,8 +116,8 @@ option(WITH_LIBTORCH "Build the LibTorch inference backend (requires LibTorch to
 
 # Inference optimization (freeze + optimize_for_inference) in the LibTorch
 # backend. ON by default; can be disabled
-# (-DWITH_INFER_OPT=OFF) for the before/after NPS comparison (see
-# run_validation.sh) or for debugging.
+# (-DWITH_INFER_OPT=OFF) for the NPS comparison of run_validation.sh or for
+# debugging.
 option(WITH_INFER_OPT "Apply freeze + optimize_for_inference to the LibTorch module" ON)
 
 if(WITH_LIBTORCH)
@@ -144,10 +140,10 @@ if(WITH_LIBTORCH)
 endif()
 
 # ---------------------------------------------------------------------------
-# "selfplay_core" library: SelfPlayWorker — ports
-# play_game_collect_data/run_one_game from the Python prototype. Backend-agnostic
-# via IEvaluator (MaterialEvaluator for tests, InferenceEngineEvaluator in
-# production), writes the dataset via dataset_io.
+# "selfplay_core" library: SelfPlayWorker, ArenaWorker, the UCI matches and
+# the tablebases. Backend-agnostic via IEvaluator (MaterialEvaluator for
+# tests, InferenceEngineEvaluator in production), writes the dataset via
+# dataset_io.
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 # Syzygy tablebases (endgame adjudication with <= N pieces in self-play). OFF
@@ -162,6 +158,8 @@ option(WITH_SYZYGY "Endgame adjudication via Syzygy tablebases (requires vendore
 add_library(selfplay_core STATIC
     src/selfplay_worker.cpp
     src/arena_worker.cpp
+    src/uci_engine.cpp
+    src/uci_match.cpp
     src/syzygy.cpp
 )
 target_include_directories(selfplay_core PUBLIC include)
@@ -181,6 +179,9 @@ if(WITH_SYZYGY)
     # run_validation.sh to validate the Syzygy chain on the target hardware.
     add_executable(syzygy_probe tools/syzygy_probe.cpp)
     target_link_libraries(syzygy_probe PRIVATE selfplay_core)
+    # Positions only an underpromotion wins, from the tables (behavior check 22).
+    add_executable(underpromotion_scan tools/underpromotion_scan.cpp)
+    target_link_libraries(underpromotion_scan PRIVATE selfplay_core)
 endif()
 
 add_executable(selfplay_selfcheck tools/selfplay_selfcheck.cpp)
@@ -191,12 +192,18 @@ target_link_libraries(selfplay_selfcheck PRIVATE selfplay_core)
 add_executable(syzygy_selfcheck tools/syzygy_selfcheck.cpp)
 target_link_libraries(syzygy_selfcheck PRIVATE selfplay_core)
 
-# Regression test for the "stale MCTS tree reused across games" bug (found
-# and fixed during code review): replays every move of every game on an
-# independent ChessPosition, checking it's always legal. Must be kept and run
-# on every build to prevent regressions.
+# The MCTS tree is not reused across games: replays every move of every game
+# on an independent ChessPosition, checking it's always legal.
 add_executable(tree_reset_regression tools/tree_reset_regression.cpp)
 target_link_libraries(tree_reset_regression PRIVATE selfplay_core)
+
+add_executable(book_from_tsv tools/book_from_tsv.cpp)
+target_link_libraries(book_from_tsv PRIVATE chess_core)
+
+# What the data and the results MEAN: canonical frame, training targets vs
+# inference, labels, arena attribution, opening book (see the file header).
+add_executable(behavior_checks tools/behavior_checks.cpp)
+target_link_libraries(behavior_checks PRIVATE selfplay_core inference_core)
 
 # ---------------------------------------------------------------------------
 # "selfplay_engine" executable: entry point of the pipeline,
@@ -213,10 +220,8 @@ if(WITH_LIBTORCH)
 endif()
 
 # ---------------------------------------------------------------------------
-# Benchmark: C++ equivalents of the Python prototype's benchmarks, to
-# compare the rewrite against the baselines already measured with the
-# Python/C prototype. encode/mcts/engine run anywhere (no GPU); gpu requires
-# WITH_LIBTORCH and must run on the training machine.
+# Benchmarks: encode/mcts/engine run anywhere (no GPU); gpu requires
+# WITH_LIBTORCH and a GPU.
 # ---------------------------------------------------------------------------
 add_executable(bench tools/bench.cpp)
 target_link_libraries(bench PRIVATE selfplay_core inference_core)
@@ -230,4 +235,8 @@ endif()
 if(WITH_LIBTORCH)
     add_executable(parity_check_libtorch tools/parity_check_libtorch.cpp)
     target_link_libraries(parity_check_libtorch PRIVATE libtorch_backend)
+    # The same for a network with the promotion head, through the policy
+    # gather (tests/test_promo_head.py).
+    add_executable(promo_parity tools/promo_parity.cpp)
+    target_link_libraries(promo_parity PRIVATE selfplay_core inference_core libtorch_backend)
 endif()

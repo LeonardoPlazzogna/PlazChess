@@ -11,14 +11,13 @@ namespace heuristic_tables {
 // row (7-r).
 extern const std::array<std::array<std::array<float, 8>, 8>, 7> PST;
 
-// _W_SEE = (0.0,1.0,3.0,3.2,5.0,9.0,100.0) in the prototype.
+// Piece values of the exchange evaluation (bishop=3.2, king=100).
 extern const std::array<float, 7> W_SEE;
 
 // W used in heuristic_policy_push: bishop=3.2
 extern const std::array<float, 7> W_MOVE;
 
-// weights used in _material_white: bishop=3 (different from W_MOVE — the
-// same discrepancy was present in the prototype, so it is not a typo).
+// Weights used in material_white: bishop=3 (W_MOVE has 3.2).
 extern const std::array<float, 7> W_MATERIAL;
 
 }  // namespace heuristic_tables

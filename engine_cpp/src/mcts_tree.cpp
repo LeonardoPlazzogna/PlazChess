@@ -1,12 +1,22 @@
 #include "mcts_tree.hpp"
+#include "finite_bits.hpp"
 #include "untried_pool.hpp"
 #include <cstdlib>
 #include <cmath>
+#include <limits>
+#include <new>
+#include <type_traits>
+
+// The pools hold nodes constructed in place and never destroyed one by one
+// (they're simply overwritten on reuse), which is only valid for a
+// trivially destructible node type.
+static_assert(std::is_trivially_destructible_v<MCTSNode>,
+              "MctsTree pools never run MCTSNode destructors");
 
 MctsTree::MctsTree(uint64_t rng_seed) : rng_(rng_seed) {
-    pool_a_.resize(POOL_SIZE);
-    pool_b_.resize(POOL_SIZE);
-    current_pool_ = pool_a_.data();
+    pool_a_.reset(std::allocator<MCTSNode>().allocate(POOL_SIZE));
+    pool_b_.reset(std::allocator<MCTSNode>().allocate(POOL_SIZE));
+    current_pool_ = pool_a_.get();
     tt_.resize(TT_SIZE);
 }
 
@@ -18,8 +28,9 @@ void MctsTree::set_root_if_null(Move empty_move, int root_player) {
 MCTSNode* MctsTree::alloc_node(MCTSNode* parent, Move move, int player, float prior, uint64_t key) {
     if (nodes_allocated_ >= POOL_SIZE) return nullptr;  // anti-overflow safety net
 
-    MCTSNode* node = &current_pool_[nodes_allocated_++];
-    *node = MCTSNode{};  // reset to defaults (the pool is reused between games)
+    // Constructed in place with the defaults: the slot is either raw memory
+    // never used before or a node left over from an earlier move or game.
+    MCTSNode* node = ::new (static_cast<void*>(&current_pool_[nodes_allocated_++])) MCTSNode{};
     node->parent = parent;
     node->move = move;
     node->player = player;
@@ -56,11 +67,7 @@ MCTSNode* MctsTree::copy_subtree(MCTSNode* old_node, MCTSNode* new_parent) {
         // Frees what old_node owns (untried + recursively the children)
         // BEFORE discarding it — otherwise those malloc'd arrays lose every
         // reference once the inactive pool gets reset next round, and the
-        // memory would never be freed (leak). FIXED BUG: before this change,
-        // a failure here produced a nullptr silently written into the
-        // caller's children[i], which was then dereferenced without checks
-        // in mcts_search.cpp (best_child/calculate_puct/get_root_policy),
-        // causing a crash on the very next search.
+        // memory would never be freed (leak).
         free_node_arrays(old_node);
         return nullptr;
     }
@@ -72,6 +79,12 @@ MCTSNode* MctsTree::copy_subtree(MCTSNode* old_node, MCTSNode* new_parent) {
     new_node->expanded = old_node->expanded;
     new_node->dirichlet_applied = old_node->dirichlet_applied;
     new_node->cached_sqrt_n = old_node->cached_sqrt_n;
+    // For the UCI engine: moves left and proven mates travel with the subtree
+    new_node->m_net = old_node->m_net;
+    new_node->m_sum = old_node->m_sum;
+    new_node->m_n = old_node->m_n;
+    new_node->proven = old_node->proven;
+    new_node->mate_plies = old_node->mate_plies;
 
     new_node->untried = old_node->untried;
     new_node->num_untried = old_node->num_untried;
@@ -98,9 +111,9 @@ MCTSNode* MctsTree::copy_subtree(MCTSNode* old_node, MCTSNode* new_parent) {
             for (int i = 0; i < old_node->num_children; i++) free_node_arrays(old_node->children[i]);
         }
         // IMPORTANT: num_children reflects ONLY the successfully copied
-        // children (compacted, no gaps), never the original count — this way
-        // every downstream `for (i=0; i<num_children; i++) ... children[i]->...`
-        // loop never runs into a null pointer.
+        // children (compacted, no gaps) — this way every downstream
+        // `for (i=0; i<num_children; i++) ... children[i]->...` loop never
+        // runs into a null pointer.
         new_node->num_children = copied;
         free(old_node->children);
         old_node->children = nullptr;
@@ -153,7 +166,7 @@ void MctsTree::advance_root(const Move& move) {
         return;
     }
 
-    MCTSNode* inactive = (current_pool_ == pool_a_.data()) ? pool_b_.data() : pool_a_.data();
+    MCTSNode* inactive = (current_pool_ == pool_a_.get()) ? pool_b_.get() : pool_a_.get();
     current_pool_ = inactive;
     nodes_allocated_ = 0;
 
@@ -171,7 +184,9 @@ bool MctsTree::tt_probe(uint64_t key, int root_perspective, float* out_value) co
 }
 
 void MctsTree::tt_store(uint64_t key, float value, int root_perspective) {
-    if (key == 0) return;
+    // A value that is not a finite number is never kept: the table outlives
+    // the move and the game, so it would come back on every later visit.
+    if (key == 0 || !finite_bits(value)) return;
     TTEntry& e = tt_[key & TT_MASK];
     e.key = key;
     e.value = (root_perspective == 1) ? value : -value;
@@ -179,9 +194,8 @@ void MctsTree::tt_store(uint64_t key, float value, int root_perspective) {
 }
 
 namespace {
-// Port of rand_normal/rand_gamma (Marsaglia-Tsang) — same algorithm as the
-// original C, uniform source std::mt19937 local to the thread instead of
-// libc's global rand() (not thread-safe, see note in mcts_tree.hpp).
+// Normal and Gamma (Marsaglia-Tsang) samples, from the tree's own
+// std::mt19937 (libc's global rand() is not thread-safe).
 float rand_uniform01(std::mt19937& rng) {
     return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
 }
@@ -231,7 +245,14 @@ void MctsTree::apply_dirichlet_noise_to_root(float alpha, float eps) {
         sum_noise += noise[i];
     }
 
-    if (sum_noise > 0.0f) {
+    // Dirichlet noise: with the arena's alpha 0.08 the samples are often below
+    // the smallest normal float, and under -ffast-math noise/sum is compiled
+    // as noise*(1/sum): with a denormal sum, 1/sum overflows to inf and the
+    // weight times inf makes the prior NaN (weight 0) or inf (behavior_checks
+    // 12). The weights are applied only when they can matter (eps > 0) and
+    // the sum is a normal float; the samples are drawn either way, so the
+    // random sequence is the same in both cases.
+    if (eps > 0.0f && sum_noise >= std::numeric_limits<float>::min()) {
         int idx = 0;
         for (int i = 0; i < root_->num_untried; i++) {
             float n = noise[idx++] / sum_noise;

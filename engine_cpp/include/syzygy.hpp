@@ -78,11 +78,11 @@ bool adjudicate(const ChessPosition& pos, int* winner);
 // tables (larger than WDL alone).
 // -----------------------------------------------------------------------------
 
-// An optimal move as a pair of 0-63 squares (a1=0). The promotion piece is
-// IGNORED: the engine's move space is from*64+to (auto-queen), so
-// underpromotions aren't representable and moves are matched by (from,to)
-// alone.
-struct RootMove { int from = 0; int to = 0; };
+// An optimal move: its 0-63 squares (a1=0) and, for a promotion, the piece
+// (as Move::promo: 0 queen, 1 rook, 2 bishop, 3 knight; 0 for any other
+// move). Without --underpromotion the engine's promotions are all queens and
+// moves are matched by (from,to) alone (see optimal_policy).
+struct RootMove { int from = 0; int to = 0; int promo = 0; };
 
 // Probes the DTZ root: fills `out` with the DTZ-OPTIMAL moves (same best WDL
 // and same DTZ as Fathom's recommended move), and writes the position's WDL
@@ -90,11 +90,21 @@ struct RootMove { int from = 0; int to = 0; };
 // if not probeable / no DTZ tables. Uses st.halfmove_clock as rule50.
 bool root_optimal(const BoardState& st, std::vector<RootMove>* out, Wdl* wdl, int* dtz);
 
-// PURE function: converts the optimal moves (squares) into a UNIFORM
-// (Move,weight) distribution over the LEGAL moves matching by (from,to).
-// Returns the number of matched moves (0 if none match — e.g. the only
-// optimal move was an underpromotion: the caller can then skip the sample).
-// The weights sum to 1.
+// Every root move with the WDL (the side to move's result after it) and the
+// DTZ the root probe gives it: e.g. to find the positions where only an
+// underpromotion wins. false as root_optimal.
+struct RootMoveResult { RootMove move; Wdl wdl = Wdl::Fail; int dtz = 0; };
+bool root_moves(const BoardState& st, std::vector<RootMoveResult>* out);
+
+// Converts the optimal moves into a UNIFORM (Move,weight) distribution over
+// the LEGAL moves that match them: by (from,to) and, with --underpromotion,
+// by the piece too, an underpromotion staying only when the queen on its
+// squares is not optimal as well (every winning promotion has DTZ 1: the
+// tables cannot prefer the queen). Without the option an optimal
+// underpromotion matches the queen promotion on its squares, the only one the
+// engine then has (the queen takes on the underpromotion's rating). Returns
+// the number of matched moves (0 if none match: the caller can then skip the
+// sample). The weights sum to 1.
 int optimal_policy(const std::vector<RootMove>& opt, const std::vector<Move>& legal,
                    std::vector<std::pair<Move, float>>* out);
 

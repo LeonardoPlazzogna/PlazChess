@@ -1,9 +1,8 @@
 // Diagnostics for the REAL Syzygy probe (requires WITH_SYZYGY + downloaded
 // tables). Probes a few KNOWN endgames deterministically — no game needs to
-// reach an endgame. Validates on real hardware the chain that during
-// development was only structural: table loading, tb_probe_wdl,
-// tb_probe_root (DTZ), WDL->winner mapping, and optimal_policy (DTZ-optimal
-// moves -> policy).
+// reach an endgame. Checks with the real tables: table loading,
+// tb_probe_wdl, tb_probe_root (DTZ), WDL->winner mapping, and optimal_policy
+// (DTZ-optimal moves -> policy).
 //
 // USAGE:  syzygy_probe <tables-folder>
 // Returns 0 if the known assertions hold (KQvK/KRvK won, KNvK draw), != 0

@@ -21,15 +21,10 @@ std::vector<uint8_t> build_zip(const std::vector<ZipEntry>& entries) {
     std::vector<uint32_t> local_offsets(entries.size());
     std::vector<uint32_t> crcs(entries.size());
 
-    // FIXED INEFFICIENCY: without reserve(), the out vector grows via
-    // repeated push_back/insert (unlike npy_format.cpp, which already did
-    // reserve correctly), causing reallocate-and-copy of the entire
-    // already-accumulated buffer — measurable on .npz files hundreds of MB
-    // in size (PD is 64*64 floats per sample). Exact total size, same
-    // arithmetic as the fields actually written below: 30 fixed bytes +
-    // name + data for each local file header, 46 fixed bytes + name for
-    // each central directory entry, 22 fixed bytes for the
-    // end-of-central-directory.
+    // Reserves the exact total size, with the same arithmetic as the fields
+    // written below: 30 fixed bytes + name + data for each local file header,
+    // 46 fixed bytes + name for each central directory entry, 22 fixed bytes
+    // for the end-of-central-directory.
     size_t total = 22;  // EOCD
     for (const auto& e : entries) total += 30 + e.name.size() + e.data.size() + 46 + e.name.size();
     out.reserve(total);

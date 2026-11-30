@@ -4,7 +4,7 @@
 #include "game_rules.hpp"
 #include "move.hpp"
 
-// Port of the Python prototype's map_termination_and_result and pgn_from_game.
+// The result of a game for its PGN, and the PGN text.
 namespace pgn {
 
 struct TerminationResult {

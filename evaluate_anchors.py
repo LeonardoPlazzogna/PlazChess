@@ -1,53 +1,23 @@
 # evaluate_anchors.py
 # ============================================================
-# EVALUATION ANCHORS — measures the candidate network's ABSOLUTE
-# STRENGTH.
-#
-# PROBLEM IT SOLVES
-# ------------------
-# The conductor's arena (run_arena) has the candidate play against the
-# CHAMPION of the moment: the result answers "is the new model better than
-# the current one?", but the resulting ELO is SELF-REFERENTIAL — the
-# reference itself moves at every promotion, so there is no fixed point and
-# it measures neither real strength nor anything comparable across
-# different runs. The whole
-# point of the architectural work (SE / WDL / history / canonicalization /
-# contempt) is STRENGTH: without a fixed anchor, strength isn't measurable.
-#
-# WHAT IT DOES
-# -------------
-# Periodically has the candidate play against a set of ANCHORS of FIXED and
-# known strength, and converts the score into an anchored ELO + confidence
-# interval, logged to CSV so as to track a comparable strength curve across
-# THE ENTIRE training run.
+# EVALUATION ANCHORS: the candidate network's strength against anchors of
+# fixed strength, as an anchored Elo with a confidence interval, logged to
+# CSV, comparable across the whole run. (The conductor's arena plays the
+# champion of the moment, a reference that moves at every promotion.)
 #
 # Three types of anchor (all played by the same C++ ArenaWorker, --mode arena
-# with a PER-SIDE backend, see main.cpp::run_arena):
+# with a per-side backend, see main.cpp::run_arena):
 #   1. FIXED-CYCLE HEURISTIC (--backend-b heuristic --cycle-b 1): cycle 1's
-#      heuristic NEVER changes (HeuristicEvaluator scales the bonuses by
-#      0.85^(cycle-1), so at a FIXED cycle the strength is frozen). It's the
-#      "origin" anchor available from cycle 1 onward, before any historical
-#      checkpoint exists. It's assigned ELO 0 by convention.
-#   2. FROZEN HISTORICAL CHECKPOINTS (--backend-b libtorch
-#      --weights-jit-opponent <historical_jit.pt>): a model from a past cycle,
-#      with the anchored ELO that was measured for it AT THAT TIME. Useful
-#      when the candidate becomes too much stronger than the heuristic
-#      (score->1, the ELO error blows up): it anchors to a recent but frozen
-#      checkpoint.
+#      heuristic never changes (HeuristicEvaluator scales the bonuses by
+#      0.85^(cycle-1), so at a fixed cycle the strength is frozen). Elo 0 by
+#      convention.
+#   2. FROZEN CHECKPOINTS (--backend-b libtorch --weights-jit-opponent
+#      <checkpoint_jit.pt>): a model from a past cycle, with the anchored Elo
+#      measured for it at that cycle.
 #   3. MATERIAL (--backend-b material): a weak floor, optional.
 #
-# NOTE — external engine of known strength (Stockfish/UCI): the "gold
-# standard" anchor for an ABSOLUTE ELO calibration (FIDE scale) would be an
-# external UCI engine at fixed nodes/level. It's not implemented here because
-# it would require a new UCI bridge: the C++ engine plays entire games
-# internally (self-play/arena), it doesn't expose a "give me the move for
-# this position" API, so it would need either a "--mode uci" in the C++
-# binary or a UCI client that alternates moves. That's a separate, larger
-# piece of work, with an external dependency. The fixed-cycle heuristic
-# already serves as an internal, fixed-strength, reproducible reference; the
-# scale stays relative to that origin (perfect for the progress CURVE), not
-# calibrated to the FIDE scale. See the "STOCKFISH EXTENSION" section at the
-# end of the file.
+# The scale is relative to the cycle-1 heuristic; stockfish_ladder.py measures
+# the champion against Stockfish.
 #
 # USAGE (standalone)
 # -------------------
@@ -56,8 +26,7 @@
 #   # custom anchors from file:
 #   python evaluate_anchors.py --candidate <jit> --cycle 12 --anchors anchors.json
 #
-# USAGE (from the conductor): import evaluate() and call it every N cycles —
-# see conductor.py (ANCHOR_EVAL_EVERY).
+# USAGE (from the conductor): evaluate(), every ANCHOR_EVAL_EVERY cycles.
 # ============================================================
 
 import argparse
@@ -70,21 +39,17 @@ import time
 from dataclasses import dataclass
 from typing import List, Optional
 
-# --- Paths (mirror conductor.py; duplicated here on purpose so as NOT to
-#     drag in the torch/train dependency when you just want to MEASURE) ---
+# --- Paths (as in conductor.py; this file does not import torch or train) ---
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE_EXE = os.path.join(_HERE, "engine_cpp", "build", "selfplay_engine")
-if os.name == "nt":
-    ENGINE_EXE += ".exe"
 
 OUT_DIR = "./saved_games_pgn"
 ELO_CSV = os.path.join(OUT_DIR, "anchor_elo.csv")
 BASE_SEED = 42
 
 # Game-rule constants for the arena (SAME values as conductor.py, which
-# remains the source of truth: if you change them there, update them here
-# too). These are the "playing field" rules, identical for candidate and
-# anchor.
+# remains the source of truth: a change there goes here too). These are the
+# "playing field" rules, identical for candidate and anchor.
 ARENA_MAX_PLIES = 200
 OPEN_POLICY_PLIES_ARENA = 6
 ARENA_QUICKDRAW_HALFMOVES = 100
@@ -92,20 +57,22 @@ RESIGN_AFTER_PLIES = 24
 RESIGN_VALUE = -0.90
 RESIGN_CONSEC_PLY = 8
 
-# Search config for EVALUATION: the conductor's CFG_ARENA with TWO changes —
-# root Dirichlet noise fully off (alpha 0.08 -> 0.0; eps was already 0.0
-# there), and n_simulations lowered from 600 to 400 to keep the cost of a
-# measurement down. In the training arena a little noise diversifies the
-# games; to MEASURE strength we instead want both sides to play their best
-# line, so the ELO estimate has less variance. n_simulations is the
-# "thinking time": it must stay FIXED across evaluations because strength
-# depends on it — both sides always use the value set here.
+# Search config for evaluation: the conductor's CFG_ARENA without root
+# Dirichlet noise and with 400 simulations. Both sides always use it.
 EVAL_CFG = dict(
     n_simulations=400, c_puct=1.1, max_depth=48, pw_c=3.0, pw_alpha=0.5,
     policy_temperature=1.0, root_dirichlet_alpha=0.0, root_dirichlet_eps=0.0,
     early_stop_enabled=True, early_stop_check_every=12, early_stop_min_visits=48,
     early_stop_best_ratio=0.7, repeat_penalty_at_root=0.10,
 )
+# The conductor's CONDUCTOR_ARENA_TEMPERATURE / _PW_C / _C_PUCT / _MAX_DEPTH
+# apply here too, to both sides (see CFG_ARENA there). Unset: the search above.
+for _key, _var, _type in (("policy_temperature", "CONDUCTOR_ARENA_TEMPERATURE", float),
+                          ("pw_c", "CONDUCTOR_ARENA_PW_C", float),
+                          ("c_puct", "CONDUCTOR_ARENA_C_PUCT", float),
+                          ("max_depth", "CONDUCTOR_ARENA_MAX_DEPTH", int)):
+    if os.environ.get(_var):
+        EVAL_CFG[_key] = _type(os.environ[_var])
 
 
 @dataclass
@@ -127,8 +94,7 @@ def default_anchors() -> List[Anchor]:
 
 def load_anchors(path: str) -> List[Anchor]:
     """Loads a set of anchors from JSON (a list of objects with Anchor's
-    keys). Historical checkpoints should be listed here with their anchored
-    ELO already measured in a previous cycle."""
+    keys). Checkpoints are listed with the anchored Elo measured for them."""
     with open(path) as f:
         raw = json.load(f)
     anchors = []
@@ -142,16 +108,14 @@ def load_anchors(path: str) -> List[Anchor]:
 
 
 # ------------------------------------------------------------------
-# Anchor-checkpoint registry (bootstrapping the scale beyond the heuristic)
+# Anchor-checkpoint registry
 # ------------------------------------------------------------------
-# The cycle-1 heuristic (ELO 0) is the fixed origin, but once the candidate
-# crushes it (score->1) the ELO error blows up and the measurement becomes
-# useless. The solution is to periodically FREEZE the current model as a new
-# anchor, with the anchored ELO that was measured for it AT THAT CYCLE on the
-# common scale. Future cycles are measured against checkpoints of nearby
-# strength (score ~0.5, tight CI) and the ELO stays comparable across the
-# whole curve.
-ANCHOR_DIR = os.path.join(_HERE, "weights", "anchors")
+# Every ANCHOR_ARCHIVE_EVERY cycles the conductor freezes the champion as a
+# new anchor, with the anchored Elo measured for it at that cycle, so that
+# later cycles are measured against anchors of nearby strength. The anchors
+# live with the run's networks (./weights/anchors in the folder the conductor
+# runs in); PLAZ_ANCHOR_DIR overrides it.
+ANCHOR_DIR = os.path.abspath(os.environ.get("PLAZ_ANCHOR_DIR") or os.path.join("weights", "anchors"))
 REGISTRY = os.path.join(ANCHOR_DIR, "registry.json")
 
 
@@ -326,8 +290,19 @@ def run_anchor_match(candidate_jit: str, anchor: Anchor, cycle: int, n_games: in
     syzygy_path = os.environ.get("SYZYGY_PATH", "")
     if syzygy_path:
         args += ["--syzygy-path", syzygy_path]
+    # Underpromotions, as in the run's own games (the conductor sets it from
+    # CONDUCTOR_UNDERPROMOTION); anchors without the promotion head promote
+    # to a queen.
+    if os.environ.get("PLAZ_UNDERPROMOTION") == "1":
+        args += ["--underpromotion", "true"]
 
-    subprocess.run(args, check=True)
+    # Retried once if the engine dies of a signal (see conductor.run_engine).
+    r = subprocess.run(args)
+    if r.returncode < 0:
+        print(f"[anchor-eval] the engine died with signal {-r.returncode}; retrying once", flush=True)
+        r = subprocess.run(args)
+    if r.returncode != 0:
+        raise subprocess.CalledProcessError(r.returncode, args)
     with open(sprt_out) as f:
         return json.load(f)
 
@@ -429,30 +404,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-# ============================================================
-# STOCKFISH EXTENSION (ABSOLUTE ELO calibration, not implemented)
-# ------------------------------------------------------------
-# To anchor to the real FIDE scale you'd need to have the candidate play
-# against Stockfish at fixed strength (e.g. "go nodes 100000" or "Skill Level
-# k"). Our C++ engine is NOT a UCI engine and doesn't expose a per-position
-# API: it only plays whole games internally. The two paths:
-#
-#   (A) Add a "--mode match-uci" to the C++ binary: inside the arena, side B,
-#       instead of an internal IEvaluator, launches Stockfish as a
-#       subprocess and speaks the UCI protocol to it (position ... / go
-#       nodes N / bestmove). Needs a small UCI client in C++ (spawn + pipe +
-#       parse). ~1 day of work, one external dependency (the stockfish
-#       executable).
-#
-#   (B) A UCI client in Python that alternates moves between Stockfish (UCI)
-#       and OUR engine — but our engine would in turn need to expose a "give
-#       me the move for this FEN" ("--mode bestmove"), currently absent.
-#
-# Once you have (wins, draws, losses) vs Stockfish@level with known ELO R,
-# the same elo_from_results()/anchored_elo above gives the absolute
-# calibration: you'd just need to add an Anchor(backend="stockfish", elo=R,
-# ...) and a branch in run_anchor_match() that invokes "--mode match-uci".
-# The rest of the harness (ELO math, CSV, combine) is already ready to
-# receive it.
-# ============================================================

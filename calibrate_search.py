@@ -1,34 +1,24 @@
 # calibrate_search.py
 # ============================================================
-# Calibration of SEARCH hyperparameters (at FIXED weights): c_puct,
-# n_simulations, policy_temperature. These affect the network's playing
-# strength WITHOUT retraining, so they're measured with a static benchmark.
+# Calibration of SEARCH hyperparameters at fixed weights: c_puct,
+# n_simulations, policy_temperature.
 #
-# METHOD: COORDINATE sweep. For each parameter, its value is varied while
-# keeping the others at the REFERENCE, and the model with the config under
-# test (side A) plays AGAINST ITSELF with the reference config (side B), same
-# weights. The win rate -> differential ELO tells whether that setting is
-# better for THIS network. Reuses the C++ arena (--backend-a/-b libtorch, same
-# weights, per-side config) and the ELO math from evaluate_anchors.
+# METHOD: coordinate sweep. For each parameter, its value is varied while
+# keeping the others at the reference, and the model with the config under
+# test (side A) plays against itself with the reference config (side B), same
+# weights. The win rate -> differential Elo. Uses the C++ arena (--backend-a/-b
+# libtorch, same weights, per-side config) and the Elo math of
+# evaluate_anchors.
 #
-# WHAT IT'S FOR:
-#   - calibrating the EVAL/arena config (c_puct, low temperature) -> reliable
-#     ELO measurements and promotion decisions;
-#   - finding the KNEE of n_simulations (ELO gained per doubling of sims vs.
-#     time cost) -> compute allocation on a single 4090.
-#
-# WARNING: do NOT use this tool for the SELF-PLAY (exploration) temperature.
-# That one shouldn't be calibrated on immediate strength: low temperature
-# plays stronger right now but kills exploration and learning. Here only the
-# fixed-weights search is calibrated (the "strength with a frozen network"
-# category).
+# It calibrates the fixed-weights search (the arena and evaluation config),
+# not the self-play temperature.
 #
 # USAGE:
 #   # full sweep (c_puct, sims, temperature) on the checkpoint:
 #   python calibrate_search.py --candidate weights/best_net_jit.pt --device cuda
-#   # only the sims knee, with more games:
+#   # only n_simulations, with more games:
 #   python calibrate_search.py --candidate <jit> --sims 200,400,800,1600 --n-games 100
-#   # test without a GPU (search sweep on the heuristic backend):
+#   # without a GPU (search sweep on the heuristic backend):
 #   python calibrate_search.py --backend heuristic --sims 40,80,160 --device cpu
 # ============================================================
 

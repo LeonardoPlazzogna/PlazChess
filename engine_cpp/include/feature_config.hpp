@@ -37,7 +37,7 @@ constexpr int OFF_HISTORY    = CURRENT_PLANES;                     // 18
 constexpr int OFF_REPETITION = OFF_HISTORY + HISTORY_PLANES;       // 18 + 84 = 102
 constexpr int OFF_FIFTY      = OFF_REPETITION + REPETITION_PLANES; // 104
 
-// Indices of the special planes INSIDE the current block (0..17), unchanged.
+// Indices of the special planes INSIDE the current block (0..17).
 constexpr int PLANE_TURN     = 12;
 constexpr int PLANE_CASTLE_K = 13;  // K, Q, k, q -> 13,14,15,16
 constexpr int PLANE_EP       = 17;

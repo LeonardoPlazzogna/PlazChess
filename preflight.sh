@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # =============================================================================
-# preflight.sh — PRE-RUN validation (steps 1-7) with pass/fail.
-#
-# Run this on the training machine (RTX 4090, Linux, CUDA, LibTorch) BEFORE
-# the long run, to catch problems before burning days of GPU time.
-# Chains together:
+# preflight.sh — validation before a run (steps 1-7), with pass/fail, on Linux
+# with an NVIDIA GPU, CUDA and LibTorch. Chains together:
 #   1. Build (LibTorch + optional Syzygy + freeze/optimize)
 #   2. Engine selfcheck (perft + MCTS + inference + selfplay + syzygy)        [correctness]
-#   3. Automatic PARITY CHECK: LibTorch/C++ network == PyTorch (make-or-break)
+#   3. Automatic PARITY CHECK: LibTorch/C++ network == PyTorch
 #   4. Syzygy probe (if SYZYGY_PATH)                                          [TB correctness]
 #   5. Throughput bench (NPS + games/hour) -> run duration estimate          [sizing]
 #   6. Conductor dry-run (a few cycles, isolated folder)                     [end-to-end loop]
@@ -94,10 +91,29 @@ run_check(){  # $1 = name, rest = command
 }
 run_check "perft"                     "$BUILD/perft"
 run_check "mcts_selfcheck"            "$BUILD/mcts_selfcheck"
+run_check "search_sign_check"         "$BUILD/search_sign_check"
 run_check "inference_engine_selfcheck" "$BUILD/inference_engine_selfcheck"
 run_check "selfplay_selfcheck"        "$BUILD/selfplay_selfcheck"
 run_check "tree_reset_regression"     "$BUILD/tree_reset_regression"
 run_check "syzygy_selfcheck"          "$BUILD/syzygy_selfcheck"
+run_check "behavior_checks"           "$BUILD/behavior_checks"
+run_check "replay buffer (train.py)"  "$(command -v python3)" "$PROJ/tests/test_replay_buffer.py"
+run_check "data archive (conductor)"  "$(command -v python3)" "$PROJ/tests/test_data_archive.py"
+run_check "durable writes"            "$(command -v python3)" "$PROJ/tests/test_durability.py"
+run_check "value subset (train.py)"   "$(command -v python3)" "$PROJ/tests/test_value_fraction.py"
+run_check "search value target"       "$(command -v python3)" "$PROJ/tests/test_value_q.py"
+run_check "sample cap per game"       "$(command -v python3)" "$PROJ/tests/test_sample_cap.py"
+run_check "run seed"                  "$(command -v python3)" "$PROJ/tests/test_base_seed.py"
+run_check "anchors per run"           "$(command -v python3)" "$PROJ/tests/test_anchor_dir.py"
+run_check "explore search, gate"      "$(command -v python3)" "$PROJ/tests/test_gate_explore_env.py"
+run_check "long-run options"          "$(command -v python3)" "$PROJ/tests/test_longrun_options.py"
+run_check "Stockfish ladder estimate"  "$(command -v python3)" "$PROJ/tests/test_stockfish_ladder.py"
+run_check "engine phase timeout"      "$(command -v python3)" "$PROJ/tests/test_engine_timeout.py"
+run_check "value check (conductor)"   "$(command -v python3)" "$PROJ/tests/test_value_check.py"
+run_check "resign threshold (conductor)" "$(command -v python3)" "$PROJ/tests/test_resign_threshold.py"
+run_check "engine retry (conductor)"  "$(command -v python3)" "$PROJ/tests/test_engine_retry.py"
+run_check "EMA and learning rate"     "$(command -v python3)" "$PROJ/tests/test_ema_lr.py"
+run_check "sequential arena (conductor)" "$(command -v python3)" "$PROJ/tests/test_arena_sequential.py"
 
 # =============================================================================
 # 3. PARITY CHECK (make-or-break): LibTorch/C++ network == PyTorch
@@ -225,7 +241,7 @@ hr "PREFLIGHT SUMMARY"
 log "  PASS = $PASS    FAIL = $FAIL"
 log "  full report: $REPORT"
 if [ "$FAIL" -eq 0 ]; then
-    log ""; log ">>> PREFLIGHT PASSED — you can start the long run (python conductor.py)."
+    log ""; log ">>> PREFLIGHT PASSED — the long run can start (python conductor.py)."
     exit 0
 else
     log ""; log ">>> PREFLIGHT FAILED ($FAIL checks) — do NOT start the run until they're all green."

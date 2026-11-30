@@ -1,5 +1,6 @@
 #include "syzygy.hpp"
 #include "chess_position.hpp"
+#include "movegen.hpp"
 #include <bit>
 
 // Fathom: included as C. Its API (tb_init/tb_probe_wdl/TB_LARGEST/tb_free) is
@@ -38,23 +39,39 @@ int wdl_to_winner(Wdl w, int stm_player) {
     }
 }
 
-// Pure function: optimal moves (squares) -> uniform distribution over the
-// legal moves that match by (from,to). Ignores the promotion piece.
+// Optimal moves -> uniform distribution over the legal moves that match by
+// (from,to), and by the piece with --underpromotion (see syzygy.hpp).
 int optimal_policy(const std::vector<RootMove>& opt, const std::vector<Move>& legal,
                    std::vector<std::pair<Move, float>>* out) {
     if (out) out->clear();
+    const bool by_piece = movegen::underpromotion();
     std::vector<Move> matched;
     for (const Move& m : legal) {
         const int from = m.fr * 8 + m.fc;
         const int to = m.tr * 8 + m.tc;
         for (const RootMove& r : opt) {
-            if (r.from == from && r.to == to) {
+            if (r.from == from && r.to == to && (!by_piece || r.promo == m.promo)) {
                 matched.push_back(m);
                 break;
             }
         }
     }
     if (matched.empty()) return 0;
+    // An underpromotion stays only if the queen on the same squares is not
+    // optimal too: a promotion zeroes the 50-move counter, so every piece
+    // that still wins has the same DTZ (1), and the tables cannot tell a
+    // queen from a rook that wins as well. Underpromote only when it is needed.
+    if (by_piece) {
+        std::vector<Move> kept;
+        for (const Move& m : matched) {
+            bool queen_too = false;
+            for (const Move& q : matched)
+                queen_too = queen_too || (q.promo == PROMO_QUEEN && q.fr == m.fr && q.fc == m.fc && q.tr == m.tr &&
+                                          q.tc == m.tc && m.promo != PROMO_QUEEN);
+            if (!queen_too) kept.push_back(m);
+        }
+        matched = std::move(kept);
+    }
     const float w = 1.0f / static_cast<float>(matched.size());
     if (out) {
         out->reserve(matched.size());
@@ -116,25 +133,54 @@ Wdl probe_wdl(const BoardState& st) {
 
     // BoardState -> bitboard in Fathom's layout (a1=0, standard).
     const FathomBoards b = to_fathom(st);
+    // Current Fathom takes rule50 and castling explicitly. rule50 = 0: the WDL
+    // probe ignores the 50-move rule by design (only the root probe below
+    // honors it); castling = 0 is guaranteed by probe_shape_ok.
     const unsigned res = tb_probe_wdl(b.white, b.black, b.kings, b.queens, b.rooks,
-                                      b.bishops, b.knights, b.pawns, b.ep, b.turn);
+                                      b.bishops, b.knights, b.pawns,
+                                      /*rule50=*/0u, /*castling=*/0u, b.ep, b.turn);
     if (res == TB_RESULT_FAILED) return Wdl::Fail;
     return wdl_from_tb(res);
 }
 
-bool root_optimal(const BoardState& st, std::vector<RootMove>* out, Wdl* wdl_out, int* dtz_out) {
-    if (TB_LARGEST == 0) return false;
-    if (!probe_shape_ok(st)) return false;
-    if (piece_count(st) > static_cast<int>(TB_LARGEST)) return false;
+// A root move of Fathom's results: squares and piece (Move::promo codes).
+static RootMove root_move(unsigned r) {
+    const unsigned p = TB_GET_PROMOTES(r);
+    const int promo = p == TB_PROMOTES_ROOK ? 1 : p == TB_PROMOTES_BISHOP ? 2 : p == TB_PROMOTES_KNIGHT ? 3 : 0;
+    return RootMove{static_cast<int>(TB_GET_FROM(r)), static_cast<int>(TB_GET_TO(r)), promo};
+}
+
+// The root probe: Fathom's recommended result, every move's in results
+// (ended by TB_RESULT_FAILED); TB_RESULT_FAILED if not probeable, and the
+// terminal results for a position without moves.
+static unsigned probe_root(const BoardState& st, unsigned results[TB_MAX_MOVES]) {
+    if (TB_LARGEST == 0) return TB_RESULT_FAILED;
+    if (!probe_shape_ok(st)) return TB_RESULT_FAILED;
+    if (piece_count(st) > static_cast<int>(TB_LARGEST)) return TB_RESULT_FAILED;
 
     const FathomBoards b = to_fathom(st);
-    unsigned results[TB_MAX_MOVES];
     // rule50 = halfmove_clock (the root probe DOES honor the 50-move rule,
     // unlike the WDL probe). castling = 0 (guaranteed by probe_shape_ok).
-    const unsigned best = tb_probe_root(b.white, b.black, b.kings, b.queens, b.rooks,
-                                        b.bishops, b.knights, b.pawns,
-                                        static_cast<unsigned>(st.halfmove_clock), 0u, b.ep, b.turn,
-                                        results);
+    return tb_probe_root(b.white, b.black, b.kings, b.queens, b.rooks,
+                         b.bishops, b.knights, b.pawns,
+                         static_cast<unsigned>(st.halfmove_clock), 0u, b.ep, b.turn,
+                         results);
+}
+
+bool root_moves(const BoardState& st, std::vector<RootMoveResult>* out) {
+    unsigned results[TB_MAX_MOVES];
+    const unsigned best = probe_root(st, results);
+    if (best == TB_RESULT_FAILED || best == TB_RESULT_CHECKMATE || best == TB_RESULT_STALEMATE) return false;
+    out->clear();
+    for (int i = 0; results[i] != TB_RESULT_FAILED; i++)
+        out->push_back(RootMoveResult{root_move(results[i]), wdl_from_tb(TB_GET_WDL(results[i])),
+                                      static_cast<int>(TB_GET_DTZ(results[i]))});
+    return true;
+}
+
+bool root_optimal(const BoardState& st, std::vector<RootMove>* out, Wdl* wdl_out, int* dtz_out) {
+    unsigned results[TB_MAX_MOVES];
+    const unsigned best = probe_root(st, results);
     if (best == TB_RESULT_FAILED) return false;
     // Position already terminal (no moves): no policy to extract.
     if (best == TB_RESULT_CHECKMATE || best == TB_RESULT_STALEMATE) return false;
@@ -150,9 +196,7 @@ bool root_optimal(const BoardState& st, std::vector<RootMove>* out, Wdl* wdl_out
         // same result quality AND same conversion/resistance speed.
         for (int i = 0; results[i] != TB_RESULT_FAILED; i++) {
             const unsigned r = results[i];
-            if (TB_GET_WDL(r) == best_wdl && TB_GET_DTZ(r) == best_dtz) {
-                out->push_back(RootMove{static_cast<int>(TB_GET_FROM(r)), static_cast<int>(TB_GET_TO(r))});
-            }
+            if (TB_GET_WDL(r) == best_wdl && TB_GET_DTZ(r) == best_dtz) out->push_back(root_move(r));
         }
     }
     return true;
@@ -165,6 +209,7 @@ void shutdown() {}
 int max_pieces() { return 0; }
 Wdl probe_wdl(const BoardState&) { return Wdl::Fail; }
 bool root_optimal(const BoardState&, std::vector<RootMove>*, Wdl*, int*) { return false; }
+bool root_moves(const BoardState&, std::vector<RootMoveResult>*) { return false; }
 
 #endif
 

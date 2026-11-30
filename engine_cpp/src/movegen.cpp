@@ -1,4 +1,5 @@
 #include "movegen.hpp"
+#include "move.hpp"
 #include "bits.hpp"
 #include <immintrin.h>
 #include <cstring>
@@ -287,6 +288,13 @@ bool has_legal_moves(const BoardState& st) {
     return false;
 }
 
+namespace {
+bool g_underpromotion = false;
+}  // namespace
+
+void set_underpromotion(bool on) { g_underpromotion = on; }
+bool underpromotion() { return g_underpromotion; }
+
 LegalMoveList generate_legal_moves(const BoardState& st) {
     LegalMoveList out;
     int side = st.side_to_move, off = side * 6;
@@ -296,13 +304,24 @@ LegalMoveList generate_legal_moves(const BoardState& st) {
         if (test_move_legality(st, f / 8, f % 8, t / 8, t % 8))
             out.moves[out.count++] = static_cast<uint16_t>(f * 64 + t);
     };
+    // A pawn move: onto the last rank the queen promotion keeps the plain
+    // index and, when on, the underpromotions follow it (their piece in bits
+    // 12-13). The piece never changes whether the move is legal.
+    auto add_pawn = [&](int f, int t) {
+        if (!test_move_legality(st, f / 8, f % 8, t / 8, t % 8)) return;
+        const uint16_t idx = static_cast<uint16_t>(f * 64 + t);
+        out.moves[out.count++] = idx;
+        if (g_underpromotion && (t >= 56 || t < 8))
+            for (int k = PROMO_ROOK; k <= PROMO_KNIGHT; k++)
+                out.moves[out.count++] = static_cast<uint16_t>(idx | (k << 12));
+    };
 
     Bitboard p = st.pieces[off + 0];
     int fw = (side == 0) ? 8 : -8;
     Bitboard s = (side == 0) ? (p << 8) : (p >> 8);
     s &= ~occ;
     Bitboard b = s;
-    while (b) { int t = pop_lsb(&b); add(t - fw, t); }
+    while (b) { int t = pop_lsb(&b); add_pawn(t - fw, t); }
 
     Bitboard d = (side == 0) ? ((s & MASK_RANK_3) << 8) : ((s & MASK_RANK_6) >> 8);
     d &= ~occ;
@@ -314,7 +333,7 @@ LegalMoveList generate_legal_moves(const BoardState& st) {
         int f = pop_lsb(&b);
         Bitboard att = PAWN_ATTACKS[side][f] & them;
         if (st.ep_square != -1 && (PAWN_ATTACKS[side][f] & (1ULL << st.ep_square))) att |= (1ULL << st.ep_square);
-        while (att) { int t = pop_lsb(&att); add(f, t); }
+        while (att) { int t = pop_lsb(&att); add_pawn(f, t); }
     }
 
     for (int pt = 1; pt <= 4; pt++) {

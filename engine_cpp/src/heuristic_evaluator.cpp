@@ -12,8 +12,17 @@ using Board8x8 = std::array<std::array<int8_t, 8>, 8>;
 
 namespace {
 
-// Port of the prototype's _cheapest_attacker: lowest-value piece of
-// `side` that attacks (tr,tc). 0.0 if no attacker.
+// An underpromotion (only with --underpromotion) gets a small share of what
+// the same move scores as a queen: the knight, the one that can give a check
+// or a fork the queen cannot, more than the rook and the bishop. Without
+// the option every promotion is a queen.
+constexpr float UNDERPROMOTION_SHARE[4] = {1.0f, 0.02f, 0.01f, 0.05f};  // Q, R, B, N
+
+float with_piece_share(const Move& m, float prior) {
+    return m.promo != PROMO_QUEEN ? prior * UNDERPROMOTION_SHARE[m.promo] : prior;
+}
+
+// Lowest-value piece of `side` that attacks (tr,tc). 0.0 if no attacker.
 float cheapest_attacker(const Board8x8& board, int tr, int tc, int side) {
     int pr = (side == 1) ? tr - 1 : tr + 1;
     if (pr >= 0 && pr < 8) {
@@ -47,8 +56,8 @@ float cheapest_attacker(const Board8x8& board, int tr, int tc, int side) {
             int8_t p = board[r][c];
             if (p != 0) {
                 int ap = std::abs(static_cast<int>(p));
-                bool mine = (side == 1 && p > 0) || (side == -1 && p < 0);
-                if (mine && (ap == 3 || ap == 5)) consider(heuristic_tables::W_SEE[ap]);
+                bool own = (side == 1 && p > 0) || (side == -1 && p < 0);
+                if (own && (ap == 3 || ap == 5)) consider(heuristic_tables::W_SEE[ap]);
                 break;
             }
             r += diag_dr[d]; c += diag_dc[d];
@@ -61,8 +70,8 @@ float cheapest_attacker(const Board8x8& board, int tr, int tc, int side) {
             int8_t p = board[r][c];
             if (p != 0) {
                 int ap = std::abs(static_cast<int>(p));
-                bool mine = (side == 1 && p > 0) || (side == -1 && p < 0);
-                if (mine && (ap == 4 || ap == 5)) consider(heuristic_tables::W_SEE[ap]);
+                bool own = (side == 1 && p > 0) || (side == -1 && p < 0);
+                if (own && (ap == 4 || ap == 5)) consider(heuristic_tables::W_SEE[ap]);
                 break;
             }
             r += ortho_dr[d]; c += ortho_dc[d];
@@ -82,9 +91,8 @@ float cheapest_attacker(const Board8x8& board, int tr, int tc, int side) {
     return found ? best : 0.0f;
 }
 
-// Port of the prototype's _gives_check_approx: geometric check
-// (doesn't handle discovered checks) for whether a `piece_type` piece (of
-// `side`) placed at (tr,tc) attacks the enemy king at (kr,kc).
+// Geometric check (doesn't handle discovered checks): whether a `piece_type`
+// piece (of `side`) placed at (tr,tc) attacks the enemy king at (kr,kc).
 bool gives_check_approx(const Board8x8& board, int tr, int tc, int piece_type, int side, int kr, int kc) {
     int dr = kr - tr, dc = kc - tc;
     if (piece_type == 1) return std::abs(dc) == 1 && dr == side;
@@ -109,7 +117,7 @@ bool gives_check_approx(const Board8x8& board, int tr, int tc, int piece_type, i
     return true;
 }
 
-// Port of the prototype's _king_safety_penalty.
+// Penalty for threats near the king of `side`.
 float king_safety_penalty(const Board8x8& board, int side) {
     int kr = -1, kc = -1;
     for (int r = 0; r < 8 && kr < 0; r++)
@@ -133,7 +141,7 @@ float king_safety_penalty(const Board8x8& board, int side) {
     return -std::min(0.30f, threat * 0.04f);
 }
 
-// Port of the prototype's _material_white.
+// Material balance from White's point of view (W_MATERIAL).
 float material_white(const Board8x8& board) {
     float score = 0.0f;
     for (int r = 0; r < 8; r++) {
@@ -147,16 +155,15 @@ float material_white(const Board8x8& board) {
     return std::clamp(score / 39.0f, -1.0f, 1.0f);
 }
 
-// Port of the prototype's _mobility_score: mobility of `side` on the
-// current position, without altering pos (side_to_move forced only on the
-// local BoardState copy).
+// Mobility of `side` on the current position, without altering pos
+// (side_to_move forced only on the local BoardState copy).
 int mobility_score(const BoardState& st, int side) {
     BoardState copy = st;
     copy.side_to_move = (side == 1) ? 0 : 1;
     return movegen::generate_legal_moves(copy).count;
 }
 
-// Port of the prototype's _exists_mate_in_one.
+// Whether the side to move has a mate in one.
 bool exists_mate_in_one(const ChessPosition& pos) {
     ChessPosition scratch = pos;
     auto legal = scratch.legal_moves();
@@ -182,10 +189,11 @@ std::vector<std::pair<Move, float>> heuristic_policy_push(const ChessPosition& p
     priors.reserve(legal.count);
 
     if (decay < 0.01f) {
-        // The prototype returns {} here — downstream (PolicyOnlyAgent) an
-        // empty dict produces uniform priors via `priors.get(m, 1.0)`; here
-        // we directly replicate the net effect.
-        for (int i = 0; i < legal.count; i++) priors.emplace_back(index_to_move(legal.moves[i]), 1.0f);
+        // Decay below 0.01: uniform priors (an underpromotion keeps its share).
+        for (int i = 0; i < legal.count; i++) {
+            Move m = index_to_move(legal.moves[i]);
+            priors.emplace_back(m, with_piece_share(m, 1.0f));
+        }
         return priors;
     }
 
@@ -243,7 +251,7 @@ std::vector<std::pair<Move, float>> heuristic_policy_push(const ChessPosition& p
         int pst_row = (side == 1) ? tr : (7 - tr);
         s += heuristic_tables::PST[ap][pst_row][tc] * decay;
 
-        priors.emplace_back(m, std::max(1e-9f, s));
+        priors.emplace_back(m, with_piece_share(m, std::max(1e-9f, s)));
     }
     return priors;
 }
@@ -291,10 +299,7 @@ void HeuristicEvaluator::expand(MCTSNode* node, const ChessPosition& pos) {
     node->num_untried = static_cast<int>(pi.size());
     for (size_t i = 0; i < pi.size(); i++) {
         node->untried[i].move = pi[i].first;
-        // The original doesn't normalize here (the raw scores get normalized
-        // elsewhere, e.g. PolicyOnlyAgent); for consistency with the
-        // IEvaluator contract (equivalent to the true softmax of
-        // policy_arrays()), we normalize to sum 1 here.
+        // Normalized to sum 1, as the IEvaluator contract asks.
         node->untried[i].prior = (sum > 1e-9f) ? pi[i].second / sum : (1.0f / static_cast<float>(std::max<size_t>(1, pi.size())));
         node->untried[i].repeat_penalty = 0.0f;
     }
@@ -322,10 +327,9 @@ void HeuristicEvaluator::evaluate_many(const std::vector<std::array<float, featu
                                         int /*root_perspective*/, std::vector<float>* out_values) {
     // Unreachable in practice: supports_batch() returns false for this
     // backend (see the note there), so choose_move never takes
-    // run_sims_batched and no leaf is ever routed here. Kept only to satisfy
-    // the IEvaluator interface. It must NOT be "fixed" by flipping
-    // supports_batch() back to true without also implementing a real
-    // evaluation from the feature planes: leaves that reach cfg.max_depth
-    // arrive here without a value and would silently back up 0.0.
+    // run_sims_batched and no leaf is ever routed here; it only satisfies the
+    // IEvaluator interface. supports_batch() must stay false unless a real
+    // evaluation from the feature planes is written here: leaves that reach
+    // cfg.max_depth arrive here without a value and would back up 0.0.
     out_values->assign(features.size(), 0.0f);
 }

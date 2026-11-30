@@ -1,8 +1,7 @@
-// Concurrency validation of InferenceEngine,
-// using FakeBackend (no LibTorch/GPU dependency) — this is the riskiest part
-// of the rewrite (multiple threads, lock-free queue, per-request wakeup
-// handshake) and the one that CAN be thoroughly validated without a GPU,
-// unlike the real LibTorch backend (libtorch_backend.cpp), which needs
+// Concurrency validation of InferenceEngine, using FakeBackend (no
+// LibTorch/GPU dependency): multiple threads, lock-free queue, per-request
+// wakeup handshake — the part that CAN be thoroughly validated without a
+// GPU, unlike the real LibTorch backend (libtorch_backend.cpp), which needs
 // LibTorch installed to compile.
 //
 // Test A: direct multi-threaded stress on InferenceEngine, without MCTS.
@@ -11,6 +10,7 @@
 //         self-play threads) sharing a SINGLE InferenceEngine, exactly as
 //         in production.
 
+#include "finite_bits.hpp"
 #include "chess_position.hpp"
 #include "engine_init.hpp"
 #include "mcts_tree.hpp"
@@ -58,10 +58,10 @@ static bool test_a_direct_stress() {
 
                 engine.submit_and_wait(&req);
 
-                bool ok = std::isfinite(req.out_value);
+                bool ok = finite_bits(req.out_value);
                 float sum = 0.0f;
                 for (int i = 0; i < 5; i++) {
-                    if (!std::isfinite(req.out_probs[i]) || req.out_probs[i] < 0.0f) ok = false;
+                    if (!finite_bits(req.out_probs[i]) || req.out_probs[i] < 0.0f) ok = false;
                     sum += req.out_probs[i];
                 }
                 if (std::fabs(sum - 1.0f) > 1e-3f) ok = false;

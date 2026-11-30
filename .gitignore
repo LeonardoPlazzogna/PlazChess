@@ -1,5 +1,4 @@
-# Tool/editor state
-.claude/
+# Python caches
 __pycache__/
 *.pyc
 
@@ -41,3 +40,13 @@ engine_cpp/third_party/fathom/stdendian.h
 # Temporary
 test_input.bin
 *.tmp
+engine_cpp/third_party/fathom/tbconfig.h
+engine_cpp/third_party/fathom/tbchess.c
+# The UCI engine (uci/): ONNX Runtime as downloaded, the builds, the packages,
+# and the networks themselves (they go in the release, not in the repository)
+uci/third_party/
+uci/build*/
+uci/dist/
+uci/models/*.onnx
+uci/models/*.test.bin
+!uci/results/*.log

@@ -7,14 +7,8 @@ namespace {
 // Intrusive freelist: the "next" pointer is written INSIDE the freed block
 // itself (in its first 8 bytes), not in a separate data structure — no
 // auxiliary allocation/management for the freelist. thread_local over a raw
-// array of pointers (trivial type, no constructor/destructor): a
-// thread_local of non-trivial objects (e.g. std::array<std::vector<...>>)
-// was deliberately avoided after empirically isolating a reproducible heap
-// corruption on this toolchain (MinGW UCRT64) when many std::threads are
-// created/destroyed within the same run — consistent with the UCRT64/MinGW64
-// runtime issues already noted in CMakeLists.txt for std::filesystem. An
-// array of pointers has no non-trivial destructor, so it isn't subject to
-// the same teardown issue.
+// array of pointers (trivial type, no constructor/destructor), so nothing
+// runs at thread teardown.
 struct FreeNode {
     FreeNode* next;
 };

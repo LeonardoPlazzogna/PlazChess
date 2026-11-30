@@ -32,6 +32,9 @@ jobs:
       - name: MCTS — determinism, legality, Q/entropy invariants
         run: ./engine_cpp/build/mcts_selfcheck
 
+      - name: MCTS — the side to move prefers its own good moves
+        run: ./engine_cpp/build/search_sign_check
+
       - name: InferenceEngine — lock-free queue under multithreaded stress
         run: ./engine_cpp/build/inference_engine_selfcheck
 
@@ -43,3 +46,6 @@ jobs:
 
       - name: Regression — stale MCTS tree reused across games
         run: ./engine_cpp/build/tree_reset_regression
+
+      - name: Behavior — canonical frame, targets vs inference, labels, arena, book
+        run: ./engine_cpp/build/behavior_checks

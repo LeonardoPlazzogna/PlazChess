@@ -2,10 +2,9 @@
 #include "evaluator.hpp"
 #include "feature_config.hpp"
 
-// Port of the Python prototype's heuristic_policy_push/tactical_value —
-// backend used ONLY in cycle 1 of 1000 (HEURISTIC_CYCLES=1), before the
-// neural network is trained. In later cycles InferenceEngineEvaluator is
-// always used.
+// A hand-written policy and value (tactical bonuses): the backend of the
+// first cycle only (HEURISTIC_CYCLES=1), before the neural network is
+// trained. In later cycles InferenceEngineEvaluator is always used.
 //
 // The "decay" (0.85^(cycle-1)) scales the importance of all tactical bonuses
 // relative to each move's base score of 1.0; below 0.01 (~cycle 30) the

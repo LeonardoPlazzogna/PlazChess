@@ -16,8 +16,7 @@ StepResult GameState::step(const Move& m) {
 
     StepResult r;
     // Checkmate/stalemate ALWAYS take priority (they depend only on the
-    // absence of legal moves in the current position) — same order already
-    // fixed in the Python prototype's step().
+    // absence of legal moves in the current position).
     if (!pos_.has_legal_moves()) {
         r.done = true;
         r.termination = pos_.in_check(pos_.current_player()) ? Termination::Checkmate : Termination::Stalemate;

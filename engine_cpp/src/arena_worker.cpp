@@ -33,6 +33,7 @@ ArenaWorker::ArenaOutcome ArenaWorker::play_one_game(const ArenaConfig& cfg, uin
     tree_b_.reset_for_new_game();
 
     std::vector<Move> moves_played;
+    long long reused_visits = 0;
     int consec_bad_a = 0, consec_bad_b = 0;
     game_rules::Termination final_term = game_rules::Termination::None;
     int tb_winner_side = 0;  // winner adjudicated by Syzygy in +1/-1/0 (white/black/draw)
@@ -58,6 +59,25 @@ ArenaWorker::ArenaOutcome ArenaWorker::play_one_game(const ArenaConfig& cfg, uin
         } else {
             auto res = mcts::choose_move(tree, pos, evaluator, base_cfg, /*explore=*/true, &game.position_counts());
             mv = res.move;
+            // Resign on the search's value (resign_on_search, as AlphaGo
+            // Zero): the side that has just searched resigns instead of moving.
+            if (cfg.resign_enable && cfg.resign_on_search && (ply + 1) >= cfg.resign_after_plies) {
+                int& consec = is_a_turn ? consec_bad_a : consec_bad_b;
+                consec = (res.root_value < cfg.resign_value) ? consec + 1 : 0;
+                if (consec >= cfg.resign_consec_ply) {
+                    final_term = game_rules::Termination::Resign;
+                    break;
+                }
+            }
+            reused_visits += res.reused_visits;
+        }
+
+        // Tree reuse: the other side's tree follows this move too. Its root is
+        // the current position (it advanced on its own last move), so at its
+        // next turn it keeps what its search explored under this reply.
+        if (cfg.reuse_trees) {
+            (is_a_turn ? tree_b_ : tree_a_).advance_root(mv);
+            if (ply < cfg.open_policy_plies) tree.advance_root(mv);  // the mover did not search
         }
 
         moves_played.push_back(mv);
@@ -83,7 +103,7 @@ ArenaWorker::ArenaOutcome ArenaWorker::play_one_game(const ArenaConfig& cfg, uin
         // Resign — separate counters for A and B, same threshold/logic as
         // SelfPlayWorker, applied to whoever just
         // received the move (game.position().current_player() after the step).
-        if (cfg.resign_enable && (ply + 1) >= cfg.resign_after_plies) {
+        if (cfg.resign_enable && !cfg.resign_on_search && (ply + 1) >= cfg.resign_after_plies) {
             int mover_side = game.position().current_player();
             bool a_to_move = (mover_side == 1) == cfg.a_plays_white;
             IEvaluator& eval_for_resign = a_to_move ? eval_a_ : eval_b_;
@@ -116,6 +136,7 @@ ArenaWorker::ArenaOutcome ArenaWorker::play_one_game(const ArenaConfig& cfg, uin
     out.termination = final_term;
     out.ply_count = game.ply_count();
     out.moves = std::move(moves_played);
+    out.reused_visits = reused_visits;
 
     if (final_term == game_rules::Termination::Checkmate || final_term == game_rules::Termination::Resign) {
         int winner_side = -game.position().current_player();  // +1/-1

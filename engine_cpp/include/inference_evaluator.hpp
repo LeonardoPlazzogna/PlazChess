@@ -5,10 +5,8 @@
 #include <memory>
 #include "feature_config.hpp"
 
-// IEvaluator implementation that bridges to InferenceEngine — replaces
-// MaterialEvaluator (tests only) as the production backend, without
-// mcts_search having to change a single line: this is exactly the purpose
-// the IEvaluator interface was introduced for.
+// IEvaluator implementation that bridges to InferenceEngine: the production
+// backend (MaterialEvaluator is for tests).
 //
 // ONE INSTANCE PER self-play THREAD (like MctsTree/ChessPosition) — no
 // concurrency in here, the only shared point is InferenceEngine itself.

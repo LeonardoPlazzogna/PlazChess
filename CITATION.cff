@@ -2,12 +2,13 @@ cff-version: 1.2.0
 message: "If you refer to this work, please cite the thesis below."
 title: PlazChess
 abstract: >-
-  A self-play chess engine in the AlphaZero/LeelaChessZero style: a C++20 MCTS
-  search engine with bitboard move generation and LibTorch inference, paired
-  with a PyTorch residual policy-value network, orchestrated in a repeated
-  EXPLORE -> TRAIN -> ARENA cycle. Implementation studied in a Bachelor's
-  thesis on end-to-end deep reinforcement learning for chess and Italian
-  draughts.
+  A chess engine that learned from its own games, in the AlphaZero style: a
+  C++20 Monte Carlo tree search engine with bitboard move generation and
+  LibTorch inference, and a PyTorch residual policy-value network, trained in
+  a repeated self-play, training and arena cycle. Its long run of 1000 cycles
+  (2.5 million games against itself, on one graphics card) and a UCI engine
+  built on the final network. Implementation studied in a Bachelor's thesis on
+  end-to-end deep reinforcement learning for chess and Italian draughts.
 type: software
 authors:
   - given-names: Leonardo
@@ -15,8 +16,8 @@ authors:
     orcid: "https://orcid.org/0009-0001-6121-6978"
     affiliation: "Politecnico di Milano"
 repository-code: "https://github.com/LeonardoPlazzogna/PlazChess"
+url: "https://leonardoplazzogna.github.io/chess/"
 license: MIT
-date-released: "2026-07-30"
 keywords:
   - chess
   - chess engine
@@ -25,6 +26,7 @@ keywords:
   - self-play
   - reinforcement learning
   - pytorch
+  - uci
 
 preferred-citation:
   type: thesis

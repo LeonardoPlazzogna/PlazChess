@@ -1,9 +1,8 @@
 // Structural validation of SelfPlayWorker, with MaterialEvaluator
 // (no LibTorch/GPU dependency): game loop, opening book, resign, quickdraw,
-// PF/PD/Z construction, sub-sampling, dataset writing. As with previous
-// phases, this is not a parity comparison with the existing Python/C engine
-// (that requires a real network, i.e. the production backend).
+// PF/PD/Z construction, sub-sampling, dataset writing.
 
+#include "finite_bits.hpp"
 #include "selfplay_worker.hpp"
 #include "evaluator_material.hpp"
 #include "engine_init.hpp"
@@ -62,7 +61,7 @@ int main() {
 
         for (int i = 0; i < n && ok; i++) {
             float z = outcome.arrays.Z[i];
-            if (!std::isfinite(z) || std::fabs(z) > 1.0f + 1e-3f) {
+            if (!finite_bits(z) || std::fabs(z) > 1.0f + 1e-3f) {
                 ok = false;
                 std::printf("  Z out of range: %f\n", z);
             }

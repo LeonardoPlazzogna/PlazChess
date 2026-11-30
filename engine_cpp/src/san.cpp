@@ -53,17 +53,10 @@ std::vector<std::string> san_list_from_moves(const std::vector<Move>& moves) {
             std::string dest = square_str(mv.tr, mv.tc);
 
             if (ap != 1) {
-                // FIXED BUG: the previous disambiguation computed
-                // need_file/need_rank independently ("is there another piece
-                // with a different file/rank than mine?"), which is the
-                // logical inverse of the standard SAN rule and produced more
-                // verbose notation than necessary in misaligned-ambiguity
-                // cases (e.g. 3 knights arranged in a triangle, all files and
-                // ranks different: it emitted "Na1xd3" instead of the correct
-                // "Nad3"). Standard algorithm: try the file alone first
-                // (valid if NO other candidate shares my file); if that's not
-                // enough, try the rank alone (valid if NO other candidate
-                // shares my rank); otherwise both are needed.
+                // Standard disambiguation: the file alone if NO other
+                // candidate shares the moving piece's file; otherwise the
+                // rank alone if NO other candidate shares its rank;
+                // otherwise both.
                 auto legal = pos.legal_moves();
                 std::vector<std::pair<int, int>> others;
                 for (int i = 0; i < legal.count; i++) {
@@ -92,7 +85,7 @@ std::vector<std::string> san_list_from_moves(const std::vector<Move>& moves) {
             } else {
                 san_str = is_capture ? (std::string(1, file_char(mv.fc)) + "x" + dest) : dest;
             }
-            if (is_promo) san_str += "=Q";
+            if (is_promo) san_str += std::string("=") + "QRBN"[mv.promo & 3];
         }
 
         pos.push(mv);

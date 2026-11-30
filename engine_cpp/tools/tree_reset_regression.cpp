@@ -1,17 +1,11 @@
-// Regression test for the "stale MCTS tree reused across games" bug (found
-// and fixed during code review): SelfPlayWorker/ArenaWorker own a persistent
-// MctsTree for their whole lifetime, reused across multiple games.
-// mcts_search.cpp::choose_move discarded the previous tree ONLY if
-// root_->player differed from the new game's player — an insufficient check
-// because with an even max_plies (the common case: 40/60/200), any game that
-// reaches the ply limit leaves root_->player identical to that of the next
-// game (always +1), so the stale tree got reused on the fresh position,
-// silently corrupting the search.
+// The MCTS tree is not reused across games. SelfPlayWorker/ArenaWorker own a
+// persistent MctsTree, reused across multiple games, and with an even
+// max_plies (the common case: 40/60/200) a game that reaches the ply limit
+// leaves root_->player equal to that of the next game (always +1): a check on
+// the player alone would reuse the old tree on the new position.
 //
-// Validation: replays every move of every game on an INDEPENDENT, fresh
-// ChessPosition, checking that it's always legal at the moment it was
-// chosen. Before the fix, this test failed almost always on the first move
-// of the game following one that had reached max_plies.
+// Replays every move of every game on an INDEPENDENT, fresh ChessPosition,
+// checking that it's always legal at the moment it was chosen.
 
 #include "selfplay_worker.hpp"
 #include "evaluator_material.hpp"
@@ -43,7 +37,7 @@ int main() {
     cfg.use_mcts = true;
     cfg.max_plies = 10;           // EVEN, deliberately small to maximize the
                                    // number of games that reach the limit
-                                   // (the case that triggers the bug).
+                                   // (the case under test).
     cfg.open_policy_plies = 0;
     cfg.use_opening_book = false; // no book, so MCTS always picks the move
     cfg.quickdraw_halfmoves = 200;

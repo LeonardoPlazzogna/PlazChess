@@ -1,276 +1,192 @@
-# Software required to run the pipeline
+# Hardware, software and run parameters
 
-COMPLETE list of all software/dependencies needed to build and run the
-engine (C++ self-play + PyTorch training + evaluation + tablebases),
-including **Fathom** and the **Syzygy tablebases** used for endgame
-adjudication and rescoring.
-
-Legend: **[TRAIN]** needed for Python training · **[C++]** needed for the C++
-engine · **[GPU]** requires the GPU · **[TB]** needed only for Syzygy
-tablebases · **[opt]** optional.
+Everything needed to build and run the pipeline (C++ self-play, PyTorch
+training, evaluation, tablebases), with the versions of the long run (LR1).
+The UCI engine has its own requirements, in [`uci/README.md`](uci/README.md).
 
 ---
 
 ## 1. Hardware
 
-| Component | Requirement | Notes |
+| Component | Requirement | Long run |
 |---|---|---|
-| CPU | x86-64 **with BMI2 (PEXT instruction)** | MANDATORY: the bitboard move generator uses PEXT. The engine does not work on a CPU without BMI2. |
-| GPU | NVIDIA CUDA-capable (target: RTX 4090, Ada) | Needed for training and LibTorch inference. Cycle 1 "heuristic" also runs without a GPU. |
-| RAM | ~64 GB recommended | Replay buffer + training batches. |
-| Disk | see §7 | +~1 GB (Syzygy 5) up to ~150 GB (Syzygy 6 WDL+DTZ). |
+| Processor | x86-64 with BMI2: move generation uses the PEXT instruction, and the engine does not run without it. | AMD Ryzen 9 9900X, 12 cores |
+| Graphics card | NVIDIA with CUDA, for training and for self-play with the network. The first cycle, with the hand-written evaluation, needs none. | GeForce RTX 5070 Ti, 16 GB |
+| Memory | The replay window is read from disk, mapped; the engine and training need a few GB. | 32 GB |
+| Disk | The self-play data of the replay window, the archive of older cycles, and the tablebases (§5). | 1.4 TB, NVMe |
 
 ---
 
-## 2. Operating system and build toolchain **[C++]**
+## 2. Operating system and build tools
 
-- **Linux** (training/production machine).
-- **Windows** — native run supported: see **§11** (PowerShell tooling + MSVC toolchain).
-- **CMake ≥ 3.20** (`CMakeLists.txt`).
-- **C++20 compiler** (GCC ≥ 11 or a recent Clang).
-- **C compiler** — REQUIRED when building with `-DWITH_SYZYGY=ON` (Fathom's
-  `tbprobe.c` is C; CMake runs `enable_language(C)`).
-- **pthread / Threads** (`find_package(Threads)`) — inference thread, workers,
-  and Fathom's internal locking.
-- `curl` — to download Fathom and the tables.
-
----
-
-## 3. NVIDIA GPU stack **[GPU]**
-
-- **NVIDIA driver** compatible with the CUDA version in use.
-- **CUDA Toolkit 13.0** (tag `cu130`, consistent with PyTorch/LibTorch below).
-- **cuDNN** (required by PyTorch/LibTorch for convolutions).
-
-> Golden rule: **a single CUDA version** shared between PyTorch (training) and
-> LibTorch (C++ inference), same `cu130` tag, to avoid driver/runtime mismatches.
+| | Requirement | Long run |
+|---|---|---|
+| Operating system | Linux | Ubuntu 26.04 |
+| C++ compiler | C++20 | GCC 15.2 |
+| C compiler | for `-DWITH_SYZYGY=ON` (Fathom is C) | GCC 15.2 |
+| CMake | 3.20 or newer | 4.2.3 |
+| Threads | pthread | |
+| `curl` | to download Fathom and the tablebases | |
 
 ---
 
-## 4. Python environment (training + orchestration) **[TRAIN]**
+## 3. CUDA, PyTorch and LibTorch
 
-- **Python 3.11**
-- **PyTorch 2.9.1 + cu130** (`torch`, CUDA build) — used by `train.py`,
-  `model.py`.
-- **NumPy** — `.npz` dataset, replay buffer.
-- Standard library only: `conductor.py`, `evaluate_anchors.py` (no extra
-  dependency: subprocess/json/csv/logging/argparse).
+PyTorch (training) and LibTorch (inference in the engine) must be the same
+version with the same CUDA build.
 
-Typical installation (adjust the CUDA tag to the actual machine):
+| | Long run |
+|---|---|
+| NVIDIA driver | 595.99 |
+| CUDA toolkit (to build the engine) | 13.4 |
+| PyTorch | 2.14.1, CUDA 13.2 build (`cu132`) |
+| LibTorch | 2.14.1, `cu132` |
+| cuDNN | 9.24, with PyTorch |
+| Python | 3.12 |
+| NumPy | 2.5 |
+
 ```bash
-pip install torch --index-url https://download.pytorch.org/whl/cu130
-pip install numpy
+pip install -r requirements.txt
 ```
 
----
+LibTorch comes from https://pytorch.org/get-started/locally/ (C++, the same
+version and CUDA build); the engine finds it with
+`-DCMAKE_PREFIX_PATH=/path/to/libtorch`. Without LibTorch the engine still
+builds, with the hand-written and material evaluations only.
 
-## 5. LibTorch — C++ inference **[C++][GPU]**
-
-- **LibTorch 2.9.1 (cu130)**, SAME version and CUDA tag as PyTorch.
-- Downloadable from https://pytorch.org/get-started/locally/ (select
-  "LibTorch", C++, the correct version and CUDA tag).
-- Enabled with `-DWITH_LIBTORCH=ON -DCMAKE_PREFIX_PATH=/path/to/libtorch`.
-- Without LibTorch the engine still compiles, but only the `heuristic` /
-  `material` backends (useful for cycle 1 and for tests, not for the network).
+`evaluate_anchors.py`, `stockfish_ladder.py` and `data_archive.py` use the
+standard library only; `conductor.py` runs the training itself, so it needs
+PyTorch too. `stockfish_ladder.py` needs a Stockfish binary.
 
 ---
 
-## 6. Third-party libraries
+## 4. Third-party code
 
-### 6.1 moodycamel ConcurrentQueue **[C++]** — already present
-- Lock-free MPSC queue for the inference thread.
-- **Vendored** in `engine_cpp/third_party/concurrentqueue/` (header-only,
-  no action required).
-
-### 6.2 Fathom (Syzygy probing) **[C++][TB]** — TO DOWNLOAD
-- Library to probe Syzygy tablebases (jdart1/Fathom, **public domain**).
-- **Not included in the repo**: 3 files (`tbprobe.c`, `tbprobe.h`,
-  `stdendian.h`) to place in `engine_cpp/third_party/fathom/`.
-- Download with the provided script (requires network + `curl`):
-  ```bash
-  ./engine_cpp/third_party/fathom/fetch_fathom.sh
-  ```
-- Needed ONLY when building with `-DWITH_SYZYGY=ON`. Requires the C compiler
-  and pthread (§2).
-- Details: `engine_cpp/third_party/fathom/README.md`.
+- **moodycamel ConcurrentQueue**, in `engine_cpp/third_party/concurrentqueue/`
+  (header-only, its own license): the queue of the inference thread.
+- **Fathom** (public domain), for Syzygy probing, only with
+  `-DWITH_SYZYGY=ON`: three files (`tbprobe.c`, `tbprobe.h`, `stdendian.h`)
+  downloaded into `engine_cpp/third_party/fathom/` by
+  `engine_cpp/third_party/fathom/fetch_fathom.sh`.
 
 ---
 
-## 7. External data — Syzygy tablebases **[TB]** — TO DOWNLOAD
+## 5. Syzygy tablebases
 
-These are DATA FILES (`.rtbw` = WDL, `.rtbz` = DTZ), not code. Downloaded
-separately and passed at runtime via `--syzygy-path` (or env `SYZYGY_PATH`).
+Data files (`.rtbw` for the result, `.rtbz` for the distance to zeroing),
+downloaded separately and given at run time through `SYZYGY_PATH`. The long
+run used the 3-, 4- and 5-piece tables (about 1 GB).
 
-| Set | Size | What it enables |
+| Set | Size | What it gives |
 |---|---|---|
-| 3-4-5 men | **~1 GB** (WDL+DTZ) | Full pipeline validation (start here). |
-| 6 men — **WDL** | **~68 GB** | Adjudication (Part 1): exact endgame outcome. |
-| 6 men — **DTZ** | **~82 GB** (total ~150 GB) | Policy rescoring (Part 2): optimal moves. |
-| 7 men | ~18 TB | Out of scope, not used. |
+| 3-4-5 pieces | about 1 GB | the result and the moves of every endgame with up to five pieces |
+| 6 pieces, WDL | about 68 GB | the result with six pieces |
+| 6 pieces, DTZ | about 82 GB | the moves with six pieces |
 
-- **Part 1 (adjudication)** requires only the **WDL** files (`.rtbw`).
-- **Part 2 (DTZ rescoring)** ALSO requires the **DTZ** files (`.rtbz`).
-- Download mirror: https://tablebase.lichess.ovh/tables/standard/
-- Recommendation: keep the tables on **SSD** (probes are random reads; they
-  slow down on HDD).
-- Memory: accessed via `mmap`, NOT loaded into RAM — the RAM actually used
-  is only the working set of probed pages.
-
-Enabling it in the pipeline (environment variables read by `conductor.py`):
-```bash
-export SYZYGY_PATH=/path/to/tables      # enables adjudication (Part 1)
-export SYZYGY_RESCORE=1                 # enables DTZ rescoring (Part 2, needs DTZ)
-export SYZYGY_RESCORE_PLIES=8           # endgame samples per game
-```
+- The result needs only the WDL files; the moves to learn (`SYZYGY_RESCORE`)
+  need the DTZ files too.
+- Download: https://tablebase.lichess.ovh/tables/standard/
+- The tables are memory-mapped, so they work best on an SSD.
 
 ---
 
-## 8. What's needed for WHAT (summary by stage)
+## 6. What each stage needs
 
 | Stage | Needs |
 |---|---|
-| Build engine (CPU only) | §2 (C++ toolchain), moodycamel (already present) |
-| Build engine + network | + §5 (LibTorch), §3 (CUDA/cuDNN) |
-| Build engine + tablebases | + §2 (C compiler), §6.2 (Fathom) — `-DWITH_SYZYGY=ON` |
-| Training | §4 (Python+PyTorch), §3 (GPU) |
-| Self-play / arena with network | §5 (LibTorch), §3 (GPU) |
-| Endgame adjudication (P1) | §6.2 (Fathom) + §7 **WDL** tables |
-| Policy rescoring (P2) | §6.2 (Fathom) + §7 **WDL+DTZ** tables |
+| Engine, processor only | §2, ConcurrentQueue (in the repository) |
+| Engine with the network | + §3 (LibTorch, CUDA) |
+| Engine with the tablebases | + the C compiler, Fathom (§4) |
+| Training | §3 (PyTorch, the graphics card) |
+| Results and moves from the tablebases | Fathom + the tables (§5) |
 
 ---
 
-## 9. Note — DEVELOPMENT machine (not representative)
+## 7. Run parameters
 
-The development environment (Windows/MSYS2/MinGW GCC, **without
-GPU/LibTorch/CUDA**, without Fathom/tables) can only build and run the CPU
-paths: chess engine, MCTS, `heuristic`/`material` backends, encoder, and the
-Syzygy stubs (`WITH_SYZYGY=OFF`). Convergent training, LibTorch/GPU inference
-and REAL Syzygy probing are only validated on the target machine (see
-`run_validation.sh`, which includes the Syzygy section: `WITH_SYZYGY=ON`
-build + `syzygy_probe` + explore with rescoring).
+The parameters live in `conductor.py` (the loop, self-play, the arena, the
+measurements) and `train.py` (training); most can be set through environment
+variables. The table gives the default of the code and the value of the long
+run where it differs.
 
----
+### Loop
 
-## 10. Run parameters (default values)
-
-Parameters live in **`conductor.py`** (loop / self-play / gating / schedule)
-and **`train.py`** (training) — those remain the source of truth; here are
-the current values, **tuned for a single RTX 4090**. Many can be overridden
-via env.
-
-### Loop and budget
-| Parameter | Value | Meaning |
+| Parameter | Default | Long run |
 |---|---|---|
-| `CYCLES` | 1000 | total cycles |
-| `HEURISTIC_CYCLES` | 1 | initial cycles with the heuristic backend (before the network) |
-| `EXPLORE_GAMES` | 1000 | self-play games per cycle (training **data**) |
-| `ARENA_GAMES` | 96 | arena games per cycle (gating, ~10% overhead) |
-| `EPOCHS` | 1 | training epochs per cycle (over the replay window) |
-| `batch_size` | 4096 | set in conductor.py, passed to train.py |
+| `CONDUCTOR_CYCLES` | 1000 | |
+| `HEURISTIC_CYCLES` (constant) | 1: the first cycle plays with the hand-written evaluation | |
+| `CONDUCTOR_EXPLORE_GAMES` | 1000 self-play games a cycle | 2500 |
+| `CONDUCTOR_EXPLORE_CHUNK_GAMES` | 0: one block | 1250: two blocks |
+| `CONDUCTOR_ARENA_GAMES` | 96 | |
+| `EPOCHS` (constant), batch size | 1, 4096 | |
+| `REPLAY_WINDOW_CYCLES` (constant) | 6 | |
+| `CONDUCTOR_SAVE_PGN` | off | on: the games saved as `.pgn.gz` |
 
-### MCTS (SearchConfig, per phase)
-| Parameter | Explore | Arena |
+### Self-play search
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `n_simulations` | 400 | 600 |
-| `c_puct` | 1.5 | 1.1 |
-| `root_dirichlet_alpha` | 0.30 → 0.10 (scheduled) | 0.08 |
-| `root_dirichlet_eps` | 0.25 → 0.10 | 0.0 |
+| simulations a move | 400 | `CONDUCTOR_EXPLORE_SIMS_SCHEDULE=1:400,319:600,752:800` |
+| `CONDUCTOR_EXPLORE_C_PUCT` | 1.5 | 1.0 |
+| `CONDUCTOR_EXPLORE_PW_C` (progressive widening) | 3.0 | 1.0 |
+| `CONDUCTOR_REPETITION_DRAW` (a repeated position is a draw in the search) | off | on |
+| root noise (Dirichlet alpha, weight) | 0.30 → 0.10, 0.25 → 0.10 | |
 
-### Training — long-run optimizations
-| Parameter | Value | Meaning |
+### Games
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `REPLAY_WINDOW_CYCLES` | 6 | training reviews the last K cycles of data |
-| `PRUNE_OLD_DATA` | True | deletes data outside the window (disk bound) |
-| `LR_BASE` / `LR_FLOOR` | 1e-3 / 5e-5 | initial / minimum learning rate |
-| `LR_HOLD_CYCLES` / `LR_DECAY_END_CYCLE` | 40 / 400 | hold, then cosine decay |
-| `CONTEMPT` | 0.10 | (train.py) contempt in the WDL value |
+| `CONDUCTOR_MAX_PLIES` | 200 | 300 |
+| `CONDUCTOR_OPEN_POLICY_PLIES_EXPLORE` (first moves from the policy alone) | 8 | 0 |
+| `CONDUCTOR_BOOK_FILE` | the built-in lines | Lichess's named openings, converted by `book_from_tsv` (3,865 lines) |
+| `CONDUCTOR_BOOK_PROB` | 0.6 | 0.5 |
+| `CONDUCTOR_BOOK_MIN_PLIES`, `CONDUCTOR_BOOK_PLIES` (where a game leaves the book) | -1, 12 | 2, 40 |
+| resignation | value -0.90 for 8 plies, from ply 24; one game in ten without it (`CONDUCTOR_RESIGN_DISABLE_PROB`) | |
 
-### Gating (CHAMPION model)
-| Parameter | Value | Meaning |
+### Training
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `PROMOTE_WARMUP_CYCLES` | 15 | always promotes during warmup (noisy SPRT) |
-| `PROMOTE_MIN_SCORE` | 0.53 | arena win-rate threshold to promote after warmup |
-| `BEST_WEIGHTS_PATH` | `./weights/best_net.pt` | the champion (self-play generator) |
+| `PLAZ_BLOCKS` | 10 residual blocks | 15 |
+| `CONDUCTOR_UNDERPROMOTION` (the promotion head) | off | on |
+| `PLAZ_VALUE_Q_WEIGHT` (share of the search's estimate in the value target) | 0.0 | 0.5 |
+| `PLAZ_EMA_DECAY` (average of the weights) | 0.995 | 0.998 |
+| `PLAZ_CONTEMPT` | 0.10 | 0 |
+| learning rate | 1e-3, held for `CONDUCTOR_LR_HOLD_CYCLES` (15), then a cosine down to 5e-5 at `CONDUCTOR_LR_DECAY_END_CYCLE` (the last cycle) | |
 
-### Anchored evaluation (absolute ELO)
-| Parameter | Value | Meaning |
+### Promotion
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `ANCHOR_EVAL_EVERY` | 10 | how often to measure, in cycles (0 = never) |
-| `ANCHOR_EVAL_GAMES` | 60 | games per anchor |
-| `ANCHOR_ARCHIVE_EVERY` | 10 | how often to freeze the champion as an anchor, in cycles |
-| `ANCHOR_KEEP` | 2 | how many anchor checkpoints to keep |
+| `CONDUCTOR_GATE` | `sprt`: a sequential arena | `guard`: one arena, promoted unless clearly worse |
+| `CONDUCTOR_GUARD_GAMES`, `CONDUCTOR_GUARD_MIN_SCORE` | 96, 0.45 | |
+| `CONDUCTOR_PROMOTE_WARMUP_CYCLES` | 15 | |
+| `CONDUCTOR_ARENA_TEMPERATURE` (0: the best move) | 1.0 | 0 |
+| `CONDUCTOR_ARENA_C_PUCT`, `CONDUCTOR_ARENA_PW_C`, `CONDUCTOR_ARENA_MAX_DEPTH` | 1.1, 3.0, 48 | 1.0, 1.0, 64 |
 
-### Syzygy tablebases — environment variables
-| Env | Default | Meaning |
+### Measurements against Stockfish
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `SYZYGY_PATH` | "" (off) | `.rtbw`/`.rtbz` folder (adjudication, Part 1) |
-| `SYZYGY_RESCORE` | off | policy rescoring with DTZ (Part 2, needs DTZ) |
-| `SYZYGY_RESCORE_PLIES` | 8 | endgame samples per game |
+| `CONDUCTOR_LADDER_SCHEDULE` | none | `10:50,20:150,30:300,50`: every 10 cycles up to 50, every 20 up to 150, every 30 up to 300, then every 50 |
+| `CONDUCTOR_LADDER_LEVELS` | 1400, 1700, 2000, 2300, 2600, 2900, 3190 | |
+| `CONDUCTOR_LADDER_NEAREST` | 0: every level | 4: the four nearest the last result |
+| `CONDUCTOR_LADDER_GAMES` | 100 per level | |
 
-### PGN export — environment variable
-| Env | Default | Meaning |
+### Tablebases
+
+| Parameter | Default | Long run |
 |---|---|---|
-| `CONDUCTOR_SAVE_PGN` | off | writes the games played to `saved_games_pgn/*.pgn` (one file per thread per cycle, explore and arena). Off by default: training reads the `.npz`, so the PGNs only serve to inspect what the engine plays. |
+| `SYZYGY_PATH` | none | the 3-4-5 tables |
+| `SYZYGY_RESCORE` (the moves to learn from the DTZ tables) | off | on |
+| `SYZYGY_RESCORE_PLIES` (endgame samples per game) | 8 | |
 
-### Game rules / exploration (unchanged)
-`BOOK_PROB=0.6`, `BOOK_PLIES=12`, `MAX_PLIES=200`, quickdraw `120`/`100`
-(explore/arena), resign (`RESIGN_AFTER_PLIES=24`, `RESIGN_VALUE=-0.90`,
-`RESIGN_CONSEC_PLY=8`), `MAX_SAMPLES_PER_GAME=180`, `POLICY_SMOOTH_EPS=0.03`,
-`BASE_SEED=42`.
+### Compute
 
-### Compute budget (games/cycle, single 4090)
-| Phase | Games/cycle | Notes |
-|---|---|---|
-| EXPLORE | 1000 | training data (the dominant cost) |
-| ARENA | 96 | ~10% overhead, win-rate-threshold gating |
-| ANCHOR EVAL | ~18 (amortized) | ≈ (1 + `ANCHOR_KEEP`) · `ANCHOR_EVAL_GAMES` / `ANCHOR_EVAL_EVERY` |
+The long run took 734.7 hours over 32.2 days for its 1000 cycles, about 44
+minutes a cycle. `bench selfplay` (`engine_cpp/tools/bench.cpp`) measures the
+games per hour of a machine.
 
-At `CYCLES=1000` the run totals ~1,000,000 self-play games. On a single
-RTX 4090 that is estimated at **~102 days** of continuous compute — the
-reason the full run was never carried out for this thesis. Re-measure on
-your own hardware with `bench selfplay --backend libtorch --weights-jit
-<path>`, which prints games/hour and the extrapolated duration.
-
-Robustness/resume: the run writes `run_state.json` + phase markers (resumes
-from the right cycle/phase after an interruption), a timestamped log, and
-`cycle_summary.csv`. See the resume section in `conductor.py`.
-
----
-
-## 11. Native execution on Windows — tooling and robustness fixes
-
-The long run can run **natively on Windows** (not just Linux). In that case
-the PowerShell scripts at the repo root are used — **`build.ps1`** (MSVC +
-LibTorch build) and **`preflight.ps1`** (pre-run validation) — instead of
-`preflight.sh`.
-
-> Toolchain: on Windows the official LibTorch is built with **MSVC**, so the
-> **Visual Studio Build Tools (`cl.exe`)** toolchain is required — NOT
-> MinGW/MSYS2 (incompatible ABI). CUDA/cuDNN as in §3, with the same tag as
-> PyTorch.
-
-Three fixes make the pipeline robust on Windows (the first two in
-`train.py`/`conductor.py`, the third in `build.ps1`):
-
-1. **`torch.compile` disabled on Windows** (`train.py`). With
-   `mode="max-autotune"`, inductor/Triton compiles *lazily* on the first
-   forward pass, **outside** the `try/except`: on Windows this often fails
-   (which would kill training at cycle 1) or gets stuck in autotuning. The
-   `os.name != "nt"` guard forces **eager** mode on Windows; nothing changes
-   on Linux/dev. Performance impact is **negligible**: `torch.compile` only
-   affects training (`EPOCHS=1`, a few dozen steps/cycle), not self-play/arena
-   (C++/LibTorch) which dominates wall-clock time; with such short training
-   runs the autotuning warmup wouldn't pay off anyway.
-
-2. **UTF-8 reading of the engine's stdout** (`conductor.py`, `run_logged`).
-   `subprocess.Popen(..., text=True)` without `encoding` would use **cp1252**
-   on Windows: a non-ASCII byte would raise a `UnicodeDecodeError`,
-   interrupting the run. Now `encoding="utf-8", errors="replace"` — always
-   decodes, never crashes.
-
-3. **Selecting the most recent executable** (`build.ps1`). The Visual Studio
-   generator produces the exe in `build\Release\`; `build.ps1` normalizes it
-   into `build\` (where `conductor.py` looks for it). The search now sorts by
-   date (`Sort-Object LastWriteTime -Descending`): on a rebuild without
-   cleaning `build\`, this avoids picking up the **old** exe already copied
-   into `build\`.
+The run writes `run_state.json` and phase markers, so that it starts again
+from the right cycle and phase after an interruption, a timestamped log, and
+`cycle_summary.csv`.

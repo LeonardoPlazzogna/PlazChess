@@ -5,11 +5,10 @@
 #include "game_rules.hpp"
 #include "mcts_tree.hpp"
 
-// Port of the Python prototype's play_arena_game: one game
-// between two evaluators/configs (candidate "A" vs baseline "B"), used for
-// SPRT/promotion — no training-data collection (unlike SelfPlayWorker).
-// Structure similar to SelfPlayWorker but with two MctsTree/IEvaluator, one
-// per side.
+// One game between two evaluators/configs (candidate "A" vs baseline "B"),
+// used for SPRT/promotion — no training-data collection (unlike
+// SelfPlayWorker). Structure similar to SelfPlayWorker but with two
+// MctsTree/IEvaluator, one per side.
 class ArenaWorker {
 public:
     struct ArenaConfig {
@@ -22,6 +21,11 @@ public:
         int resign_after_plies = 24;     // RESIGN_AFTER_PLIES
         float resign_value = -0.90f;     // RESIGN_VALUE
         int resign_consec_ply = 8;       // RESIGN_CONSEC_PLY
+        bool resign_on_search = false;   // as SelfPlayWorker::PlayConfig::resign_on_search
+        // Each side's tree also follows the opponent's moves, so a search
+        // starts from what that side's previous search explored (as explore
+        // does with its single tree). false: a fresh tree at every move.
+        bool reuse_trees = false;
         bool a_plays_white = true;
         // Adjudication via Syzygy tablebases (endgames <= N pieces): same as
         // in SelfPlayWorker. Set by main.cpp::run_arena only if
@@ -35,6 +39,7 @@ public:
         game_rules::Termination termination = game_rules::Termination::None;
         int ply_count = 0;
         std::vector<Move> moves;
+        long long reused_visits = 0;  // root visits carried over, summed over the game's searches
     };
 
     ArenaWorker(IEvaluator& eval_a, IEvaluator& eval_b, uint64_t tree_rng_seed);

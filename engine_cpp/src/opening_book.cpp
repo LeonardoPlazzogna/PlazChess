@@ -1,12 +1,18 @@
 #include "opening_book.hpp"
 
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+#include "chess_position.hpp"
+#include "movegen.hpp"
+#include "san.hpp"
+
 namespace opening_book {
 
 namespace {
 
-// Same parser as the prototype's _uci_to_move: "e2e4" -> move (fr,fc,tr,tc)
-// with row 0 = rank 1 (convention already used throughout the C++ engine,
-// consistent with the prototype's Python wrapper).
+// "e2e4" -> move (fr,fc,tr,tc), row 0 = rank 1.
 Move parse_uci(const char* s) {
     Move m;
     m.fc = static_cast<int8_t>(s[0] - 'a');
@@ -23,9 +29,7 @@ std::vector<Move> parse_line(std::initializer_list<const char*> uci_moves) {
     return line;
 }
 
-// 1:1 port of the prototype's _OPENING_BOOK_UCI, same 23 lines in the same
-// order — including the duplicated "Two Knights (quiet)" line, which was
-// present that way in the prototype too.
+// The built-in book: 23 lines, "Two Knights (quiet)" among them twice.
 std::vector<std::vector<Move>> build_lines() {
     return {
         // ----- Open Games -----
@@ -78,9 +82,119 @@ std::vector<std::vector<Move>> build_lines() {
 
 }  // namespace
 
+std::vector<std::vector<Move>>& loaded_lines();
+bool loaded_in_use();
+
 const std::vector<std::vector<Move>>& lines() {
+    if (loaded_in_use()) return loaded_lines();
     static const std::vector<std::vector<Move>> book = build_lines();
     return book;
+}
+
+namespace {
+std::vector<std::vector<Move>> g_loaded;
+bool g_use_loaded = false;
+
+// "e2e4"; with --underpromotion also a promotion with its piece, "e7e8n".
+bool parse_uci_token(const std::string& t, Move* m) {
+    const bool piece = movegen::underpromotion() && t.size() == 5;
+    if (t.size() != 4 && !piece) return false;
+    for (int i : {0, 2})
+        if (t[i] < 'a' || t[i] > 'h') return false;
+    for (int i : {1, 3})
+        if (t[i] < '1' || t[i] > '8') return false;
+    *m = parse_uci(t.c_str());
+    if (piece) {
+        const char* p = std::strchr("qrbn", t[4]);
+        if (p == nullptr) return false;
+        m->promo = static_cast<uint8_t>(p - "qrbn");
+    }
+    return true;
+}
+
+std::string strip_annotations(std::string s) {
+    while (!s.empty() && (s.back() == '+' || s.back() == '#' || s.back() == '!' || s.back() == '?')) s.pop_back();
+    return s;
+}
+}  // namespace
+
+size_t load_file(const std::string& path, std::string* err) {
+    std::ifstream f(path);
+    if (!f) {
+        *err = "cannot open " + path;
+        return 0;
+    }
+    std::vector<std::vector<Move>> lines_read;
+    std::string text;
+    int number = 0;
+    while (std::getline(f, text)) {
+        number++;
+        auto hash = text.find('#');
+        if (hash != std::string::npos) text.resize(hash);
+        std::istringstream in(text);
+        std::vector<Move> line;
+        std::string tok;
+        while (in >> tok) {
+            Move m;
+            if (!parse_uci_token(tok, &m)) {
+                *err = path + ":" + std::to_string(number) + ": not a UCI move: " + tok;
+                return 0;
+            }
+            line.push_back(m);
+        }
+        if (!line.empty()) lines_read.push_back(std::move(line));
+    }
+    if (lines_read.empty()) {
+        *err = path + ": no lines";
+        return 0;
+    }
+    g_loaded = std::move(lines_read);
+    g_use_loaded = true;
+    return g_loaded.size();
+}
+
+void use_builtin_lines() { g_use_loaded = false; }
+std::vector<std::vector<Move>>& loaded_lines() { return g_loaded; }
+bool loaded_in_use() { return g_use_loaded; }
+
+bool parse_san_line(const std::string& movetext, std::vector<Move>* out) {
+    out->clear();
+    std::istringstream in(movetext);
+    std::string tok;
+    while (in >> tok) {
+        if (tok.find('.') != std::string::npos || tok == "1-0" || tok == "0-1" || tok == "1/2-1/2" || tok == "*")
+            continue;  // move numbers and results
+        tok = strip_annotations(tok);
+        // promotions only with --underpromotion, when SAN names the piece of a move
+        if (tok.empty() || (!movegen::underpromotion() && tok.find('=') != std::string::npos)) return false;
+        ChessPosition pos;
+        pos.reset();
+        for (const Move& m : *out) pos.push(m);
+        auto legal = pos.legal_moves();
+        int found = 0;
+        Move hit{};
+        for (int i = 0; i < legal.count; i++) {
+            Move cand = index_to_move(legal.moves[i]);
+            std::vector<Move> line = *out;
+            line.push_back(cand);
+            if (strip_annotations(san::san_list_from_moves(line).back()) == tok) {
+                found++;
+                hit = cand;
+            }
+        }
+        if (found != 1) return false;
+        out->push_back(hit);
+    }
+    return !out->empty();
+}
+
+std::string to_uci(const Move& m) {
+    std::string s(4, ' ');
+    s[0] = static_cast<char>('a' + m.fc);
+    s[1] = static_cast<char>('1' + m.fr);
+    s[2] = static_cast<char>('a' + m.tc);
+    s[3] = static_cast<char>('1' + m.tr);
+    return s;
 }
 
 }  // namespace opening_book

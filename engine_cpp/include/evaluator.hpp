@@ -6,10 +6,7 @@
 #include "feature_config.hpp"
 
 // Interface that decouples the MCTS algorithm (mcts_search) from the
-// evaluation backend — corresponds to the PVWrapper contract the Python
-// prototype exposed, consumed by expand_node_via_python/
-// expand_node_and_get_value/evaluate_leaf_via_python/C_extract_features/
-// C_evaluate_batch in its C search.
+// evaluation backend.
 //
 // Implementations:
 //  - MaterialEvaluator (evaluator_material.hpp): material evaluation,
@@ -27,10 +24,8 @@ public:
     // node->expanded = true.
     virtual void expand(MCTSNode* node, const ChessPosition& pos) = 0;
 
-    // Expands AND evaluates in a single call (the prototype's policy_value_arrays).
-    // Returns true if the value was obtained — in that case the caller must
-    // NOT call evaluate() separately (same semantics as the original:
-    // *got_value).
+    // Expands AND evaluates in a single call. Returns true if the value was
+    // obtained — in that case the caller must NOT call evaluate() separately.
     virtual bool expand_and_evaluate(MCTSNode* node, const ChessPosition& pos,
                                       int root_perspective, float* out_value) = 0;
 
@@ -39,8 +34,7 @@ public:
 
     // If true, choose_move uses run_sims_batched (waves of leaves + batched
     // evaluation); if false, it uses simulate_once_pushpop (one evaluation
-    // per simulation) — same choice as
-    // `batch_size>1 && has_attr(value_fn,"value_many_features")` in the original.
+    // per simulation).
     virtual bool supports_batch() const = 0;
 
     virtual std::array<float, feature::FEATURE_SIZE> extract_features(const ChessPosition& pos) = 0;

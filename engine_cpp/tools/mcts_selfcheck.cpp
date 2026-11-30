@@ -1,11 +1,6 @@
-// Structural validation of the MCTS port.
-//
-// NOTE ON SCOPE: this uses MaterialEvaluator (material + uniform priors),
-// not a real neural network — so it isn't a direct "parity" comparison with
-// the Python/C prototype (that requires the LibTorch inference engine, the
-// only way to get truly comparable policy_fn/value_fn). This
-// test instead checks the algorithm's STRUCTURAL CORRECTNESS: determinism,
-// legality of the chosen moves, non-negative search entropy, and root policy
+// Structural validation of the MCTS search, with MaterialEvaluator
+// (material + uniform priors), not a neural network: determinism, legality
+// of the chosen moves, non-negative search entropy, and root policy
 // normalization.
 
 #include "chess_position.hpp"

@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
-# run_validation.sh — build + parity check + NPS benchmark (comparing
-# before/after the freeze+optimize_for_inference inference optimization) +
-# smoke test of the anchored evaluation (evaluate_anchors.py).
-#
-# Run this on the training machine (RTX 4090, Linux, CUDA 13, LibTorch).
+# run_validation.sh — build + parity check + NPS benchmark (with and without
+# freeze+optimize_for_inference) + smoke test of the anchored evaluation
+# (evaluate_anchors.py). Linux with an NVIDIA GPU, CUDA and LibTorch.
 # Saves everything to a timestamped report.
 #
 # USAGE:
-#   export LIBTORCH=/path/to/libtorch         # LibTorch cu130, same version as PyTorch
+#   export LIBTORCH=/path/to/libtorch         # LibTorch, same version as PyTorch
 #   ./run_validation.sh                       # or:  LIBTORCH=/... ./run_validation.sh
 #
 # Optional:
@@ -136,16 +134,13 @@ fi
 # =============================================================================
 # 5. ANCHOR EVAL — end-to-end smoke test of the anchored evaluation on GPU.
 #
-# Uses the test model (test_model_jit.pt, 105 planes, generated in step 2)
-# as the CANDIDATE (libtorch) and has it play against the heuristic-cycle-1
-# anchor. Validates on REAL HARDWARE the chain that can't be tested in
-# development:
-#   - C++ arena with PER-SIDE backend (libtorch candidate vs heuristic anchor);
+# The test model (test_model_jit.pt, 105 planes, generated in step 2) as the
+# CANDIDATE (libtorch) against the heuristic-cycle-1 anchor. It checks:
+#   - the C++ arena with a per-side backend (libtorch candidate vs heuristic anchor);
 #   - GPU loading of the jit as side A of the arena;
-#   - ELO computation + evaluate_anchors.py output.
-# It does NOT measure strength (the test model is randomly initialized): what
-# matters is that the pipeline runs and produces a number. Skip with
-# ANCHOR_GAMES=0.
+#   - the Elo computation and evaluate_anchors.py's output.
+# It does not measure strength (the test model is randomly initialized). Skip
+# with ANCHOR_GAMES=0.
 # =============================================================================
 hr "ANCHOR EVAL (evaluate_anchors.py — smoke test)"
 ANCHOR_GAMES="${ANCHOR_GAMES:-20}"
@@ -181,10 +176,9 @@ fi
 # =============================================================================
 # 6. SYZYGY — real probe (WDL adjudication) + DTZ rescoring. Only if
 #    SYZYGY_PATH is set and Fathom is vendored. Uses a dedicated build_syzygy/
-#    (WITH_SYZYGY=ON, without LibTorch: faster, heuristic backend is enough).
-#    Validates what in development was only structural: the Fathom binding
-#    COMPILES, the tables load, and the WDL/DTZ probes + optimal_policy give
-#    the expected results on known endgames.
+#    (WITH_SYZYGY=ON, without LibTorch, heuristic backend). Checks that the
+#    Fathom binding compiles, the tables load, and the WDL/DTZ probes +
+#    optimal_policy give the expected results on known endgames.
 # =============================================================================
 hr "SYZYGY (tablebases: WDL probe + DTZ rescoring)"
 if [ -z "${SYZYGY_PATH:-}" ]; then

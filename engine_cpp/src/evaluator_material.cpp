@@ -74,10 +74,10 @@ void MaterialEvaluator::evaluate_many(const std::vector<std::array<float, featur
     // so the conversion to root_perspective uses sign(root_perspective) as
     // always. Deliberately does NOT use ChessPosition: in run_sims_batched
     // the position has already been "popped" by the time evaluate_many is
-    // called (same order as the original: feature extraction at the leaf,
-    // batched evaluation afterwards). The material must therefore be decoded
-    // from planes 0-11 of the features themselves — exactly the constraint a
-    // real NN backend also has, useful to validate that this invariant holds.
+    // called (feature extraction at the leaf, batched evaluation afterwards).
+    // The material must therefore be decoded from planes 0-11 of the features
+    // themselves — exactly the constraint a real NN backend also has, useful
+    // to validate that this invariant holds.
     out_values->resize(features.size());
     for (size_t i = 0; i < features.size(); i++) {
         const auto& f = features[i];

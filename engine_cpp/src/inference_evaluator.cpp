@@ -1,5 +1,7 @@
 #include "inference_evaluator.hpp"
+#include "board.hpp"
 #include "encoder.hpp"
+#include "movegen.hpp"
 #include "untried_pool.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +25,15 @@ void InferenceEngineEvaluator::fill_request(InferenceRequest& req, const ChessPo
     std::memcpy(req.legal_from_to, legal.moves, static_cast<size_t>(legal.count) * sizeof(uint16_t));
     req.perspective = static_cast<int8_t>(root_perspective);
     req.canonical_flip = (pos.state().side_to_move == 1);  // true if Black is to move
+    // With --underpromotion, which moves are promotions (a pawn to the last
+    // rank): their piece's probability comes from the promotion head.
+    std::memset(req.promotion_bits, 0, sizeof(req.promotion_bits));
+    if (movegen::underpromotion())
+        for (int k = 0; k < legal.count; k++) {
+            const int sq = squares_of(legal.moves[k]), from = sq / 64, to_rank = (sq % 64) / 8;
+            if ((to_rank == 0 || to_rank == 7) && std::abs(get_piece_at(pos.state(), from)) == 1)
+                req.promotion_bits[k >> 6] |= uint64_t{1} << (k & 63);
+        }
 }
 
 void InferenceEngineEvaluator::fill_node_from_request(MCTSNode* node, const InferenceRequest& req) {
@@ -34,6 +45,7 @@ void InferenceEngineEvaluator::fill_node_from_request(MCTSNode* node, const Infe
         node->untried[i].prior = req.out_probs[i];
         node->untried[i].repeat_penalty = 0.0f;
     }
+    node->m_net = req.out_moves_left;  // UCI engine: -1 without the moves-left head
     node->expanded = true;
 }
 
@@ -58,7 +70,7 @@ bool InferenceEngineEvaluator::expand_and_evaluate(MCTSNode* node, const ChessPo
 float InferenceEngineEvaluator::evaluate(const ChessPosition& pos, int root_perspective) {
     // Canonicalized features for the value-only request too (the network is
     // always evaluated on canonical input). The value does NOT depend on
-    // canonical_flip (its interpretation, unchanged, uses only perspective).
+    // canonical_flip (its interpretation uses only perspective).
     encoder::encode_position_stm(pos, reinterpret_cast<std::array<float, feature::FEATURE_SIZE>*>(single_req_.features));
     single_req_.n_legal = 0;  // value only
     single_req_.perspective = static_cast<int8_t>(root_perspective);
@@ -119,6 +131,6 @@ void InferenceEngineEvaluator::evaluate_many(const std::vector<std::array<float,
         reqs[i] = &r;
         engine_.submit_async(&r);
     }
-    for (size_t i = 0; i < n; i++) wait_ready(reqs[i]);  // condition_variable wait (see inference_types.hpp)
+    for (size_t i = 0; i < n; i++) engine_.wait(reqs[i]);  // condition_variable wait with stall detection
     for (size_t i = 0; i < n; i++) (*out_values)[i] = reqs[i]->out_value;
 }

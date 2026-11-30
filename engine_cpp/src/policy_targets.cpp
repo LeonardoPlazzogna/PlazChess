@@ -2,6 +2,7 @@
 #include "canonical.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace policy_targets {
 
@@ -23,6 +24,11 @@ float tau_schedule_explore(int ply) {
         }
     }
     return points.back().second;
+}
+
+float explore_temperature(int ply, int temp_zero_after_ply) {
+    if (temp_zero_after_ply > 0 && ply > temp_zero_after_ply) return 0.0f;
+    return tau_schedule_explore(ply);
 }
 
 float get_draw_penalty(int cycle) { return cycle <= 10 ? 0.12f : 0.05f; }
@@ -85,6 +91,23 @@ void build_pf_pd(const std::vector<std::pair<Move, float>>& pi, float* pf_out, f
         if (row_sum > 1e-12f) {
             for (int t = 0; t < 64; t++) pd_out[static_cast<size_t>(f) * 64 + t] /= row_sum;
         }
+    }
+}
+
+void build_pp(const std::vector<std::pair<Move, float>>& pi, const BoardState& st, float* pp_out) {
+    std::fill(pp_out, pp_out + PROMO_HEAD_SIZE, 0.0f);
+
+    for (const auto& [mv, p] : pi) {
+        if (std::abs(get_piece_at(st, mv.fr * 8 + mv.fc)) != 1 || (mv.tr != 0 && mv.tr != 7)) continue;
+        const int row = mv.fc * 3 + (mv.tc - mv.fc + 1);
+        pp_out[row * 4 + mv.promo] += p;
+    }
+
+    for (int row = 0; row < PROMO_HEAD_SIZE / 4; row++) {
+        float* r = pp_out + row * 4;
+        const float sum = r[0] + r[1] + r[2] + r[3];
+        if (sum > 1e-12f)
+            for (int k = 0; k < 4; k++) r[k] /= sum;
     }
 }
 

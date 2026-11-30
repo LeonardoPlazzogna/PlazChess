@@ -2,6 +2,7 @@
 #include "npy_format.hpp"
 #include "zip_writer.hpp"
 #include "feature_config.hpp"
+#include "move.hpp"
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -20,6 +21,10 @@ void save_npz_atomic(const std::string& path, const GameArrays& arrays) {
     entries.push_back({"PF.npy", npy::build_npy_f4(arrays.PF.data(), {n, 64})});
     entries.push_back({"PD.npy", npy::build_npy_f4(arrays.PD.data(), {n, 64, 64})});
     entries.push_back({"M.npy", npy::build_npy_f4(arrays.M.data(), {n})});  // moves-left
+    if (static_cast<int>(arrays.Q.size()) == n)
+        entries.push_back({"Q.npy", npy::build_npy_f4(arrays.Q.data(), {n})});  // search value
+    if (!arrays.PP.empty() && arrays.PP.size() == static_cast<size_t>(n) * PROMO_HEAD_SIZE)
+        entries.push_back({"PP.npy", npy::build_npy_f4(arrays.PP.data(), {n, 8, 3, 4})});  // promoted piece
 
     auto zip_bytes = zipwriter::build_zip(entries);
 
